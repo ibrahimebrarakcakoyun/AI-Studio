@@ -42,9 +42,6 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Android SDK ortamını hazırla
-        uses: android-actions/setup-android@v3
-
       - name: Bağımlılıkları yükle
         run: |
           if [ -f package-lock.json ]; then

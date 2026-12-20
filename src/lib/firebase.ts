@@ -251,13 +251,13 @@ export function describeAuthError(err: unknown): string {
     return 'Açılır pencere engellendi. Tarayıcı izinlerini kontrol edip tekrar deneyin.';
   }
   if (code === 'auth/network-request-failed') {
-    return 'İnternet bağlantısı yok. Çevrimdışı modda notlarınızı güvenle düzenlemeye devam edebilirsiniz.';
+    return 'İnternet bağlantısı yok. Çevrimdışı modda projelerinize erişmeye devam edebilirsiniz.';
   }
   if (code === 'auth/unauthorized-domain') {
     return 'Bu alan adı Firebase Auth yetkili alan adları listesinde değil. Firebase konsolundan ekleyin.';
   }
   if (message.toLowerCase().includes('disallowed_useragent')) {
-    return 'Google, gömülü WebView üzerinden girişi engelledi. Notlarınız cihazda çevrimdışı olarak saklanıyor.';
+    return 'Google, gömülü WebView üzerinden girişi engelledi. Projeleriniz cihazda çevrimdışı olarak saklanıyor.';
   }
   return 'Giriş şu anda tamamlanamadı. Çevrimdışı modda devam edip bağlantı geldiğinde tekrar deneyebilirsiniz.';
 }

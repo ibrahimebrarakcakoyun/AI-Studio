@@ -27,6 +27,8 @@ interface AccountPanelProps {
   isSigningIn: boolean;
   theme: ThemeMode;
   updateInfo: UpdateCheckResult;
+  githubUsername: string;
+  onSaveGithubUsername: (username: string) => void;
   onSignIn: () => void;
   onReconnectDrive: () => void;
   onSyncNow: () => void;
@@ -56,6 +58,8 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
   isSigningIn,
   theme,
   updateInfo,
+  githubUsername,
+  onSaveGithubUsername,
   onSignIn,
   onReconnectDrive,
   onSyncNow,
@@ -79,9 +83,9 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
 
   return (
     <div className="mx-auto max-w-md space-y-4 px-4 py-5">
-      {/* Warm simple profile & cloud sync card */}
-      <section className="overflow-hidden rounded-2xl border border-[#F2E08A] bg-[#FFF6C2] dark:border-[#4A411E] dark:bg-[#2B2614]">
-        <div className="h-1.5 bg-[#EAB308]" />
+      {/* Profile & cloud sync card */}
+      <section className="overflow-hidden rounded-2xl border border-indigo-200/80 bg-indigo-50/75 dark:border-indigo-500/25 dark:bg-[#171C2A]">
+        <div className="h-1.5 bg-indigo-500" />
         <div className="p-4">
           {user ? (
             <>
@@ -94,25 +98,25 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
                     className="h-12 w-12 rounded-full border border-black/10 object-cover"
                   />
                 ) : (
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-900 font-display text-lg font-bold text-white">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-600 font-display text-lg font-bold text-white">
                     {(user.displayName || user.email || 'G').charAt(0).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
-                  <h2 className="truncate font-display text-base font-bold text-slate-900 dark:text-amber-50">
+                  <h2 className="truncate font-display text-base font-bold text-slate-900 dark:text-white">
                     {user.displayName || 'Google Hesabı'}
                   </h2>
-                  <p className="truncate text-xs text-slate-700/85 dark:text-amber-100/80">
+                  <p className="truncate text-xs text-slate-600 dark:text-indigo-100/75">
                     {user.email}
                   </p>
-                  <p className="mt-1 text-xs font-medium text-slate-800/85 tabular-nums dark:text-amber-100/90">
-                    {promptCount} not · {hasDriveToken && folder ? 'Drive bağlı' : 'Bulut bağlı'}
+                  <p className="mt-1 text-xs font-medium text-slate-800/85 tabular-nums dark:text-indigo-100/90">
+                    {promptCount} proje · {hasDriveToken && folder ? 'Drive bağlı' : 'Bulut bağlı'}
                   </p>
                 </div>
               </div>
 
               <div className="mt-3.5 flex items-center justify-between gap-2 rounded-xl border border-black/10 bg-white/60 px-3 py-2.5 dark:border-white/10 dark:bg-black/20">
-                <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-800 dark:text-amber-50">
+                <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-800 dark:text-indigo-50">
                   {isOnline ? (
                     <Cloud className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
                   ) : (
@@ -124,7 +128,7 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
                   type="button"
                   onClick={onSyncNow}
                   disabled={!isOnline || isSyncing}
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[#EAB308] px-2.5 text-xs font-bold text-slate-950 transition-colors hover:bg-[#CA8A04] disabled:opacity-50 dark:bg-[#FACC15] dark:hover:bg-[#EAB308]"
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 text-xs font-bold text-white transition-colors hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-400"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                   <span>Eşitle</span>
@@ -142,12 +146,12 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
                   type="button"
                   onClick={onReconnectDrive}
                   disabled={isSigningIn || !isOnline}
-                  className="mt-2.5 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-black/15 bg-white/75 px-3 text-xs font-semibold text-slate-900 transition-colors hover:bg-white disabled:opacity-60 dark:border-white/15 dark:bg-black/25 dark:text-amber-50 dark:hover:bg-black/35"
+                  className="mt-2.5 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-black/15 bg-white/75 px-3 text-xs font-semibold text-slate-900 transition-colors hover:bg-white disabled:opacity-60 dark:border-white/15 dark:bg-black/25 dark:text-indigo-50 dark:hover:bg-black/35"
                 >
                   <span>
                     {isSigningIn
                       ? 'Drive bağlanıyor…'
-                      : 'Google Drive Bağlantısını Yenile'}
+                      : 'Google Drive’ı Bağla (AI Studio Dosyaları)'}
                   </span>
                 </button>
               )}
@@ -156,16 +160,16 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
             <>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-amber-50">
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-indigo-50">
                     Yerel / Çevrimdışı Mod
                   </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-700/90 dark:text-amber-100/80">
-                    {promptCount} not cihazınızda güvenle saklanıyor. Google
-                    hesabınızla giriş yaptığınızda tüm notlarınız bulutla
-                    eşitlenir.
+                  <p className="mt-1 text-xs leading-relaxed text-slate-700/90 dark:text-indigo-100/80">
+                    {promptCount} proje cihazınızda saklanıyor. Google
+                    hesabınızla giriş yaptığınızda projeleriniz ve AI Studio
+                    Drive dosyalarınız eşitlenir.
                   </p>
                 </div>
-                <CloudOff className="h-5 w-5 shrink-0 text-amber-700 dark:text-amber-300" />
+                <CloudOff className="h-5 w-5 shrink-0 text-indigo-700 dark:text-sky-300" />
               </div>
 
               <button
@@ -205,6 +209,41 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
         </div>
       </section>
 
+      {/* GitHub username source for automatic project feed */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#262B35] dark:bg-[#171A21]">
+        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+          GitHub Proje Kaynağı
+        </h3>
+        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          AI Studio’dan GitHub’a aktardığınız depolar burada otomatik listelenir.
+        </p>
+        <form
+          className="mt-3 flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const fd = new FormData(e.currentTarget);
+            const val = String(fd.get('ghUser') || '').trim();
+            if (val) onSaveGithubUsername(val);
+          }}
+        >
+          <input
+            name="ghUser"
+            type="text"
+            key={githubUsername}
+            defaultValue={githubUsername}
+            placeholder="ibrahimebrarakcakoyun"
+            aria-label="GitHub kullanıcı adı"
+            className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-[#2C323E] dark:bg-[#0F1217] dark:text-white"
+          />
+          <button
+            type="submit"
+            className="min-h-[42px] shrink-0 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+          >
+            Kaydet
+          </button>
+        </form>
+      </section>
+
       <PWAInstallButton variant="card" />
 
       <UpdateCard update={updateInfo} onCheckNow={onCheckUpdate} />
@@ -241,12 +280,21 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
 
       <section className="divide-y divide-slate-200/80 rounded-2xl border border-slate-200 bg-white dark:divide-[#242933] dark:border-[#262B35] dark:bg-[#171A21]">
         <a
-          href="https://aistudio.google.com/prompts/new_chat"
+          href="https://aistudio.google.com/apps"
           target="_blank"
           rel="noopener noreferrer"
           className="flex min-h-[52px] items-center justify-between px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
         >
-          <span>Google AI Studio’yu aç</span>
+          <span>Google AI Studio Apps (Projeler)</span>
+          <ExternalLink className="h-4 w-4 text-slate-400" />
+        </a>
+        <a
+          href={`https://github.com/${encodeURIComponent(githubUsername)}?tab=repositories`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex min-h-[52px] items-center justify-between px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
+        >
+          <span>GitHub Depolarım (@{githubUsername})</span>
           <ExternalLink className="h-4 w-4 text-slate-400" />
         </a>
         <a

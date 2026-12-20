@@ -171,6 +171,97 @@ service cloud.firestore {
         existing().ownerId == request.auth.uid;
     }
 
+    function isValidOptionalProjectUrls(data) {
+      return (!('aiStudioUrl' in data) || (data.aiStudioUrl is string && data.aiStudioUrl.size() <= 500)) &&
+        (!('githubUrl' in data) || (data.githubUrl is string && data.githubUrl.size() <= 500)) &&
+        (!('githubFullName' in data) || (data.githubFullName is string && data.githubFullName.size() <= 120)) &&
+        (!('liveUrl' in data) || (data.liveUrl is string && data.liveUrl.size() <= 500)) &&
+        (!('apkUrl' in data) || (data.apkUrl is string && data.apkUrl.size() <= 500));
+    }
+
+    function isValidStudioProject(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'description',
+          'kind',
+          'colorId',
+          'starred',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'description',
+          'kind',
+          'colorId',
+          'starred',
+          'aiStudioUrl',
+          'githubUrl',
+          'githubFullName',
+          'liveUrl',
+          'apkUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.description is string && data.description.size() <= 600 &&
+        data.kind in ['app', 'prompt', 'repo'] &&
+        data.colorId is string && isValidColorId(data.colorId) &&
+        data.starred is bool &&
+        isValidOptionalProjectUrls(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(projectId) &&
+        isValidStudioProject(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(projectId) &&
+        isValidStudioProject(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'description',
+          'kind',
+          'colorId',
+          'starred',
+          'aiStudioUrl',
+          'githubUrl',
+          'githubFullName',
+          'liveUrl',
+          'apkUrl',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(projectId) &&
+        existing().ownerId == request.auth.uid;
+    }
+
     match /users/{userId}/meta/{prefId} {
       allow get: if isOwner(userId) && isValidId(userId) && prefId == 'preferences';
 

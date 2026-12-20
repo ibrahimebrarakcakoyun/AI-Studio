@@ -88,6 +88,12 @@ export function getNoteColorTheme(id?: NoteColorId | string): NoteColorTheme {
   return NOTE_COLORS.find((c) => c.id === id) ?? NOTE_COLORS[0];
 }
 
+export function normalizeColorId(raw?: string): NoteColorId {
+  return NOTE_COLORS.some((c) => c.id === raw)
+    ? (raw as NoteColorId)
+    : 'sky';
+}
+
 // Gentle deterministic default color so cards look organized out of the box like RenkNot
 const AUTO_ROTATION: NoteColorId[] = [
   'yellow',

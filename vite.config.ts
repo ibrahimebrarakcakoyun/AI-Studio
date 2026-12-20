@@ -24,9 +24,9 @@ export default defineConfig(() => {
           name: 'Studio Cep',
           short_name: 'StudioCep',
           description:
-            'Google hesabınızla oturum açıp tüm AI Studio promptlarınızı, sistem talimatlarınızı ve notlarınızı cepten yönetin.',
-          theme_color: '#0D0F12',
-          background_color: '#0D0F12',
+            'Google AI Studio uygulamalarınızı, GitHub depolarınızı, APK sürümlerinizi ve Gemini sohbetlerinizi cepten doğrudan yönetin.',
+          theme_color: '#0D1117',
+          background_color: '#0D1117',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',

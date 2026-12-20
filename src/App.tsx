@@ -1,9 +1,9 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {User} from 'firebase/auth';
 import {
-  FileText,
-  FolderOpen,
+  LayoutGrid,
   Moon,
+  Sparkles,
   Sun,
   User as UserIcon,
   WifiOff,
@@ -65,14 +65,38 @@ import {
 } from './types/studio';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {ErrorBoundary} from './components/ErrorBoundary';
-import {PromptListPanel} from './components/PromptListPanel';
+import {PromptListPanel, ProjectsSourceTab} from './components/PromptListPanel';
 import {PromptEditorPanel} from './components/PromptEditorPanel';
 import {RunSettingsPanel} from './components/RunSettingsPanel';
 import {AccountPanel} from './components/AccountPanel';
 import {NewPromptModal} from './components/NewPromptModal';
+import {ProjectFormValues, ProjectModal} from './components/ProjectModal';
+import {
+  ProjectDetailModal,
+  UnifiedProjectView,
+} from './components/ProjectDetailModal';
 import {ConfirmDialog} from './components/ConfirmDialog';
 import {UpdateBanner} from './components/UpdateBanner';
 import {UpdateCheckResult, checkForAppUpdate} from './lib/appUpdater';
+import {
+  GitHubRepoItem,
+  fetchGitHubRepos,
+  loadCachedGitHubRepos,
+  loadGitHubUsername,
+  saveGitHubUsername,
+} from './lib/githubProjects';
+import {
+  AI_STUDIO_APPS_URL,
+  StudioProjectRecord,
+  createProjectId,
+  deleteCloudProject,
+  fetchCloudProjects,
+  loadLocalProjects,
+  removeLocalProject,
+  saveLocalProjects,
+  upsertCloudProject,
+  upsertLocalProject,
+} from './lib/projectsStore';
 
 import {
   NoteColorId,
@@ -184,6 +208,27 @@ function StudioApp() {
   // UI feedback / dialogs
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [sourceTab, setSourceTab] = useState<ProjectsSourceTab>('projects');
+  const [githubUsername, setGithubUsername] = useState<string>(() => loadGitHubUsername());
+  const [githubRepos, setGithubRepos] = useState<GitHubRepoItem[]>(() => {
+    const cached = loadCachedGitHubRepos();
+    return cached?.repos ?? [];
+  });
+  const [isLoadingRepos, setIsLoadingRepos] = useState(false);
+  const [reposError, setReposError] = useState<string | null>(null);
+  const [customProjects, setCustomProjects] = useState<StudioProjectRecord[]>(() =>
+    loadLocalProjects(),
+  );
+  const customProjectsRef = useRef<StudioProjectRecord[]>(customProjects);
+  useEffect(() => {
+    customProjectsRef.current = customProjects;
+  }, [customProjects]);
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<StudioProjectRecord | null>(null);
+  const [projectInitialValues, setProjectInitialValues] =
+    useState<Partial<ProjectFormValues> | null>(null);
+  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [selectedProject, setSelectedProject] = useState<UnifiedProjectView | null>(null);
   const [confirmState, setConfirmState] = useState<PendingConfirmation | null>(null);
   const [isConfirmBusy, setIsConfirmBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -237,6 +282,132 @@ function StudioApp() {
     }
   }, [viewMode]);
 
+  const loadGithubProjects = useCallback(
+    async (targetUser: string) => {
+      if (!isOnline) return;
+      setIsLoadingRepos(true);
+      setReposError(null);
+      try {
+        const list = await fetchGitHubRepos(targetUser);
+        setGithubRepos(list);
+      } catch (err) {
+        setReposError(
+          err instanceof Error ? err.message : 'GitHub projeleri yüklenemedi.',
+        );
+      } finally {
+        setIsLoadingRepos(false);
+      }
+    },
+    [isOnline],
+  );
+
+  useEffect(() => {
+    void loadGithubProjects(githubUsername);
+  }, [githubUsername, loadGithubProjects]);
+
+  const handleSaveGithubUsername = useCallback(
+    (raw: string) => {
+      const saved = saveGitHubUsername(raw);
+      setGithubUsername(saved);
+      showToast(`GitHub kaynağı @${saved} olarak güncellendi.`);
+      void loadGithubProjects(saved);
+    },
+    [loadGithubProjects, showToast],
+  );
+
+  const handleSaveCustomProject = async (
+    values: ProjectFormValues,
+    existingId?: string,
+  ) => {
+    setIsSavingProject(true);
+    try {
+      const now = Date.now();
+      const prev = existingId
+        ? customProjectsRef.current.find((p) => p.id === existingId)
+        : undefined;
+      const record: StudioProjectRecord = {
+        id: existingId || createProjectId('app'),
+        name: values.name,
+        description: values.description,
+        kind: values.kind,
+        aiStudioUrl: values.aiStudioUrl || undefined,
+        githubUrl: values.githubUrl || undefined,
+        githubFullName: values.githubFullName || undefined,
+        liveUrl: values.liveUrl || undefined,
+        apkUrl: values.apkUrl || undefined,
+        colorId: values.colorId,
+        starred: prev?.starred ?? false,
+        createdAtMs: prev?.createdAtMs ?? now,
+        updatedAtMs: now,
+        syncStatus: user && isOnline ? 'pending_upsert' : 'local_only',
+      };
+
+      setCustomProjects((list) => upsertLocalProject(list, record));
+      if (user && isOnline) {
+        try {
+          await upsertCloudProject(user.uid, record, Boolean(prev));
+          setCustomProjects((list) =>
+            upsertLocalProject(list, {...record, syncStatus: 'synced'}),
+          );
+        } catch {
+          // Keep locally queued if cloud write fails (e.g. offline/rules)
+        }
+      }
+
+      setProjectModalOpen(false);
+      setEditingProject(null);
+      setProjectInitialValues(null);
+      setSelectedProject(null);
+      showToast(prev ? 'Proje güncellendi.' : 'Proje eklendi.');
+    } finally {
+      setIsSavingProject(false);
+    }
+  };
+
+  const handleToggleProjectStar = useCallback(
+    (record: StudioProjectRecord) => {
+      const updated: StudioProjectRecord = {
+        ...record,
+        starred: !record.starred,
+        updatedAtMs: Date.now(),
+        syncStatus: user && isOnline ? 'pending_upsert' : 'local_only',
+      };
+      setCustomProjects((list) => upsertLocalProject(list, updated));
+      setSelectedProject((curr) =>
+        curr && curr.customRecord?.id === record.id
+          ? {...curr, starred: updated.starred, customRecord: updated}
+          : curr,
+      );
+      if (user && isOnline) {
+        void upsertCloudProject(user.uid, updated, true)
+          .then(() => {
+            setCustomProjects((list) =>
+              upsertLocalProject(list, {...updated, syncStatus: 'synced'}),
+            );
+          })
+          .catch(() => {});
+      }
+    },
+    [isOnline, user],
+  );
+
+  const requestDeleteCustomProject = (record: StudioProjectRecord) => {
+    setConfirmState({
+      title: 'Proje kaldırılsın mı?',
+      description: `“${record.name}” proje kısayolu kaldırılacak (GitHub veya AI Studio’daki asıl uygulama silinmez).`,
+      confirmLabel: 'Kaldır',
+      tone: 'danger',
+      action: async () => {
+        if (user && isOnline) {
+          await deleteCloudProject(user.uid, record.id).catch(() => {});
+        }
+        setCustomProjects((list) => removeLocalProject(list, record.id));
+        setSelectedProject(null);
+        showToast('Proje kaldırıldı.');
+      },
+    });
+  };
+
   const handlePickColor = useCallback(
     (colorId: NoteColorId) => {
       const key = selectedFile?.id ?? '__quick_chat__';
@@ -283,7 +454,7 @@ function StudioApp() {
   const handleAuthExpired = useCallback(() => {
     clearAccessToken();
     setToken(null);
-    showToast('Drive oturum süresi doldu. Notlarınız bulutta ve cihazda güvende.');
+    showToast('Drive oturum süresi doldu. Projeleriniz bulutta ve cihazda güvende.');
   }, [showToast]);
 
   const loadDriveLibrary = useCallback(
@@ -363,7 +534,42 @@ function StudioApp() {
           return changed ? next : prev;
         });
 
-        // 3) Sync lightweight theme/view preferences (one-time read)
+        // 3) Sync saved AI Studio project shortcuts (best-effort)
+        try {
+          const remoteProjects = await fetchCloudProjects(uid);
+          const remoteIds = new Set(remoteProjects.map((rp) => rp.id));
+          let workingProjects = [...customProjectsRef.current];
+          for (const p of workingProjects) {
+            if (p.syncStatus === 'pending_upsert' || p.syncStatus === 'local_only') {
+              await upsertCloudProject(
+                uid,
+                {...p, syncStatus: 'synced'},
+                remoteIds.has(p.id),
+              );
+              workingProjects = upsertLocalProject(workingProjects, {
+                ...p,
+                syncStatus: 'synced',
+              });
+            }
+          }
+          const mergedMap = new Map<string, StudioProjectRecord>();
+          for (const rp of remoteProjects) mergedMap.set(rp.id, rp);
+          for (const lp of workingProjects) {
+            const existing = mergedMap.get(lp.id);
+            if (!existing || lp.updatedAtMs > existing.updatedAtMs) {
+              mergedMap.set(lp.id, lp);
+            }
+          }
+          const mergedProjects = Array.from(mergedMap.values()).sort(
+            (a, b) => b.updatedAtMs - a.updatedAtMs,
+          );
+          saveLocalProjects(mergedProjects);
+          setCustomProjects(mergedProjects);
+        } catch {
+          // Keep local projects working if Firestore rules are still deploying
+        }
+
+        // 4) Sync lightweight theme/view preferences (one-time read)
         const remotePrefs = await fetchCloudPreferences(uid).catch(() => null);
         if (remotePrefs) {
           setTheme(remotePrefs.theme);
@@ -379,7 +585,7 @@ function StudioApp() {
       } catch (err) {
         const msg =
           err instanceof Error
-            ? 'Bulut eşitlemesi tamamlanamadı. Notlarınız cihazda güvende.'
+            ? 'Bulut eşitlemesi tamamlanamadı. Projeleriniz cihazda güvende.'
             : 'Bulut eşitlemesi başarısız oldu.';
         setSyncError(msg);
       } finally {
@@ -490,7 +696,7 @@ function StudioApp() {
     setOriginalJson(null);
     setLastSyncedAt(null);
     setSyncError(null);
-    showToast('Çıkış yapıldı. Yerel notlarınız cihazda korundu.');
+    showToast('Çıkış yapıldı. Yerel projeleriniz cihazda korundu.');
   };
 
   const openPromptFile = useCallback(
@@ -1016,8 +1222,8 @@ function StudioApp() {
     if (!selectedFile) return;
     if (!token || !isOnline || selectedFile.mimeType === 'application/x-studio-cep-note') {
       setConfirmState({
-        title: 'Not silinsin mi?',
-        description: `“${selectedFile.name}” notu kaldırılacak. Çevrimdışıysa bağlantı geldiğinde buluttan da silinir.`,
+        title: 'Öğe silinsin mi?',
+        description: `“${selectedFile.name}” kaldırılacak. Çevrimdışıysa bağlantı geldiğinde buluttan da silinir.`,
         confirmLabel: 'Sil',
         tone: 'danger',
         action: async () => {
@@ -1043,7 +1249,7 @@ function StudioApp() {
           setOriginalJson(null);
           setIsDirty(false);
           setMobileTab('prompts');
-          showToast('Not silindi.');
+          showToast('Silindi.');
         },
       });
       return;
@@ -1298,27 +1504,27 @@ function StudioApp() {
             Yeni Sohbet
           </button>
           <a
-            href="https://aistudio.google.com/prompts/new_chat"
+            href={AI_STUDIO_APPS_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white"
           >
-            AI Studio
+            AI Studio Apps
           </a>
           <a
-            href={folder?.webViewLink || 'https://drive.google.com/drive/my-drive'}
+            href={`https://github.com/${encodeURIComponent(githubUsername)}?tab=repositories`}
             target="_blank"
             rel="noopener noreferrer"
             className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white"
           >
-            Google Drive
+            GitHub
           </a>
           <button
             type="button"
             onClick={() => setMobileTab(mobileTab === 'account' ? 'prompts' : 'account')}
             className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white"
           >
-            {mobileTab === 'account' ? 'Notlar' : 'Hesap'}
+            {mobileTab === 'account' ? 'Projeler' : 'Hesap'}
           </button>
         </nav>
 
@@ -1372,7 +1578,7 @@ function StudioApp() {
               user={user}
               folder={folder}
               hasDriveToken={Boolean(token)}
-              promptCount={combinedFiles.length}
+              promptCount={customProjects.length + githubRepos.length}
               pendingSyncCount={pendingSyncCount}
               isOnline={isOnline}
               isSyncing={isSyncing}
@@ -1381,6 +1587,8 @@ function StudioApp() {
               isSigningIn={isSigningIn}
               theme={theme}
               updateInfo={updateInfo}
+              githubUsername={githubUsername}
+              onSaveGithubUsername={handleSaveGithubUsername}
               onSignIn={handleSignIn}
               onReconnectDrive={handleSignIn}
               onSyncNow={() => {
@@ -1401,13 +1609,19 @@ function StudioApp() {
           </div>
         ) : (
           <div className="flex h-full w-full">
-            {/* Left Sidebar: RenkNot Prompt Cards */}
+            {/* Left Sidebar: AI Studio Projects & GitHub Hub + Drive */}
             <aside
               className={`${
                 mobileTab === 'prompts' ? 'flex' : 'hidden'
-              } h-full w-full flex-col border-slate-200/80 bg-[#FAF9F5] lg:flex lg:w-[320px] lg:shrink-0 lg:border-r dark:border-[#222732] dark:bg-[#111317]`}
+              } h-full w-full flex-col border-slate-200/80 bg-[#FAF9F5] lg:flex lg:w-[340px] lg:shrink-0 lg:border-r dark:border-[#222732] dark:bg-[#111317]`}
             >
               <PromptListPanel
+                sourceTab={sourceTab}
+                customProjects={customProjects}
+                githubRepos={githubRepos}
+                githubUsername={githubUsername}
+                isLoadingRepos={isLoadingRepos}
+                reposError={reposError}
                 files={combinedFiles}
                 selectedFileId={selectedFile?.id ?? null}
                 folderName={folder?.name ?? null}
@@ -1420,6 +1634,7 @@ function StudioApp() {
                 colorMap={colorMap}
                 isLoading={isLoadingFiles}
                 error={filesError}
+                onChangeSourceTab={setSourceTab}
                 onSearchChange={setSearchQuery}
                 onToggleViewMode={() =>
                   setViewMode((m) => {
@@ -1433,11 +1648,21 @@ function StudioApp() {
                 onToggleStarredOnly={() => setStarredOnly((v) => !v)}
                 onToggleAllDriveMode={() => setAllDriveMode((v) => !v)}
                 onSelectFile={openPromptFile}
+                onOpenProject={setSelectedProject}
+                onToggleProjectStar={handleToggleProjectStar}
                 onRefresh={() => {
+                  if (sourceTab === 'projects') {
+                    void loadGithubProjects(githubUsername);
+                  }
                   if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
                   if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
                 }}
-                onCreateNewPrompt={() => setNewModalOpen(true)}
+                onConnectDrive={handleSignIn}
+                onCreateNewProject={() => {
+                  setEditingProject(null);
+                  setProjectInitialValues(null);
+                  setProjectModalOpen(true);
+                }}
                 onStartQuickChat={handleStartQuickChat}
                 onCreateFolder={handleCreateFolder}
                 onToggleFileStar={requestToggleStar}
@@ -1473,7 +1698,11 @@ function StudioApp() {
                 onDuplicate={requestDuplicatePrompt}
                 onDelete={requestDeletePrompt}
                 onCopyNotice={showToast}
-                onCreateNew={() => setNewModalOpen(true)}
+                onCreateNew={() => {
+                  setEditingProject(null);
+                  setProjectInitialValues(null);
+                  setProjectModalOpen(true);
+                }}
                 onStartQuickChat={handleStartQuickChat}
                 onClearRunError={() => setRunError(null)}
               />
@@ -1502,8 +1731,8 @@ function StudioApp() {
         className="pb-safe fixed right-0 bottom-0 left-0 z-40 grid h-[60px] grid-cols-3 items-center border-t border-slate-200/80 bg-[#FAF9F5]/95 backdrop-blur-md lg:hidden dark:border-[#222732] dark:bg-[#14171D]/95"
       >
         {[
-          {id: 'prompts' as const, label: 'Notlar', Icon: FolderOpen},
-          {id: 'editor' as const, label: 'Sohbet', Icon: FileText},
+          {id: 'prompts' as const, label: 'Projeler', Icon: LayoutGrid},
+          {id: 'editor' as const, label: 'Gemini', Icon: Sparkles},
           {id: 'account' as const, label: 'Hesap', Icon: UserIcon},
         ].map(({id, label, Icon}) => {
           const active = mobileTab === id;
@@ -1514,7 +1743,7 @@ function StudioApp() {
               onClick={() => setMobileTab(id)}
               className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-colors ${
                 active
-                  ? 'text-slate-950 dark:text-[#FACC15]'
+                  ? 'text-indigo-600 dark:text-sky-400'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
@@ -1550,6 +1779,48 @@ function StudioApp() {
         busy={isCreating}
         onClose={() => setNewModalOpen(false)}
         onCreate={handleCreateNewPrompt}
+      />
+
+      <ProjectModal
+        open={projectModalOpen}
+        editing={editingProject}
+        initialValues={projectInitialValues}
+        busy={isSavingProject}
+        onClose={() => {
+          if (!isSavingProject) {
+            setProjectModalOpen(false);
+            setEditingProject(null);
+            setProjectInitialValues(null);
+          }
+        }}
+        onSave={(values, existingId) => void handleSaveCustomProject(values, existingId)}
+      />
+
+      <ProjectDetailModal
+        project={selectedProject}
+        onClose={() => setSelectedProject(null)}
+        onEditCustom={(record) => {
+          setSelectedProject(null);
+          setEditingProject(record);
+          setProjectInitialValues(null);
+          setProjectModalOpen(true);
+        }}
+        onDeleteCustom={requestDeleteCustomProject}
+        onToggleStarCustom={handleToggleProjectStar}
+        onAttachLinksToRepo={(repo) => {
+          setSelectedProject(null);
+          setEditingProject(null);
+          setProjectInitialValues({
+            name: repo.name,
+            description: repo.description,
+            kind: 'app',
+            githubUrl: repo.htmlUrl,
+            githubFullName: repo.fullName,
+            liveUrl: repo.homepage || '',
+            colorId: 'sky',
+          });
+          setProjectModalOpen(true);
+        }}
       />
 
       <ConfirmDialog

@@ -226,7 +226,7 @@ export function draftToCachedNote(params: {
   syncStatus: NoteSyncStatus;
 }): CachedStudioNote {
   const now = Date.now();
-  const title = (params.draft.title.trim() || 'Yeni Not').slice(0, 160);
+  const title = (params.draft.title.trim() || 'Yeni Sohbet').slice(0, 160);
   const safeChunks = params.draft.chunks.slice(-100).map((c, idx) => ({
     id: String(c.id || `chunk_${idx}`).slice(0, 64),
     role: c.role === 'user' ? ('user' as const) : ('model' as const),

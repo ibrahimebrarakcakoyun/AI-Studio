@@ -184,17 +184,17 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
         <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-          Bir not açın veya sohbet başlatın
+          Bir proje açın veya Gemini sohbeti başlatın
         </h2>
         <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-          Sol taraftan kayıtlı bir prompt seçin ya da hemen yeni bir ücretsiz
-          Gemini sohbeti açın.
+          Sol taraftan AI Studio ve GitHub projelerinize erişin ya da hemen yeni
+          bir ücretsiz Gemini sohbeti açın.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
             type="button"
             onClick={onStartQuickChat}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-[#EAB308] px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-[#D9A307] dark:bg-[#FACC15]"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
           >
             <Plus className="h-4 w-4" />
             <span>Yeni Sohbet</span>
@@ -204,7 +204,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
             onClick={onCreateNew}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#171A21] dark:text-slate-200"
           >
-            <span>Yeni Not</span>
+            <span>Proje Ekle</span>
           </button>
         </div>
       </div>
@@ -254,13 +254,13 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
             type="text"
             value={draft.title}
             onChange={(e) => onDraftChange({title: e.target.value})}
-            aria-label="Not başlığı"
+            aria-label="Sohbet veya proje başlığı"
             className="min-h-[40px] min-w-0 flex-1 rounded-xl bg-transparent px-2 font-display text-base font-bold text-slate-900 focus:bg-black/5 focus:outline-none dark:text-white dark:focus:bg-white/10"
           />
 
           <button
             type="button"
-            aria-label="Not rengini seç"
+            aria-label="Vurgu rengini seç"
             onClick={() => {
               setColorPickerOpen((v) => !v);
               setMenuOpen(false);
@@ -274,7 +274,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
             type="button"
             disabled={isSaving || (!isDirty && Boolean(file))}
             onClick={() => onSave(subTab === 'json' ? 'raw' : 'structured')}
-            aria-label="Notu kaydet"
+            aria-label="Kaydet"
             className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-medium text-white whitespace-nowrap transition-opacity hover:bg-slate-800 disabled:opacity-35 dark:bg-white dark:text-slate-900"
           >
             <Save className="h-3.5 w-3.5" />
@@ -321,7 +321,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
                       void copyText(
                         formatFullDraftForClipboard(draft, variableValues),
                         'all',
-                        'Not kopyalandı.',
+                        'İçerik kopyalandı.',
                       );
                     }}
                     className="flex min-h-[44px] w-full items-center gap-2.5 px-4 text-left text-sm text-slate-800 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#252B36]"
@@ -388,7 +388,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
                       <Trash2 className="h-4 w-4" />
                       <span>
                         {file.mimeType === 'application/x-studio-cep-note'
-                          ? 'Notu sil'
+                          ? 'Sil'
                           : 'Çöp kutusuna taşı'}
                       </span>
                     </button>
@@ -675,7 +675,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
                               {rendered}
                             </ReactMarkdown>
                           ) : (
-                            <p className="text-slate-400">Boş not</p>
+                            <p className="text-slate-400">Henüz mesaj yok</p>
                           )}
                         </div>
                       )}

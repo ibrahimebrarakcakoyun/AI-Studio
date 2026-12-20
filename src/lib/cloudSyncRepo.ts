@@ -51,7 +51,7 @@ function sanitizeNotePayload(uid: string, note: CachedStudioNote) {
 
   const payload: Record<string, unknown> = {
     ownerId: uid,
-    title: (note.title.trim() || 'Yeni Not').slice(0, 160),
+    title: (note.title.trim() || 'Yeni Sohbet').slice(0, 160),
     model: (note.model || runModel).slice(0, 80),
     systemInstruction: String(note.systemInstruction || '').slice(0, 8000),
     thinkingLevel: coerceThinkingLevel(runModel, note.thinkingLevel),
@@ -95,7 +95,7 @@ function docToCachedNote(id: string, data: Record<string, unknown>): CachedStudi
 
   return {
     id,
-    title: typeof data.title === 'string' ? data.title : 'Not',
+    title: typeof data.title === 'string' ? data.title : 'Sohbet',
     model,
     systemInstruction:
       typeof data.systemInstruction === 'string' ? data.systemInstruction : '',

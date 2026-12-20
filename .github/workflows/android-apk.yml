@@ -43,12 +43,7 @@ jobs:
           java-version: 21
 
       - name: Bağımlılıkları yükle
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm install --legacy-peer-deps
 
       - name: Web uygulamasını sürüm bilgisiyle derle
         env:
@@ -63,7 +58,7 @@ jobs:
           fi
 
           if [ ! -f android/gradlew ]; then
-            npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+            npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
             if [ -d android ]; then
               npx cap sync android
             else

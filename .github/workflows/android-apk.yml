@@ -57,13 +57,15 @@ jobs:
             cp "$KEYSTORE_PATH" /tmp/preserved-debug.keystore
           fi
 
-          if [ ! -f android/gradlew ]; then
-            npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-            if [ -d android ]; then
-              npx cap sync android
-            else
-              npx cap add android
-            fi
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+          if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ] || [ ! -f android/gradlew ]; then
+            echo "Tam Android projesi bulunamadı, Capacitor ile android klasörü sıfırdan oluşturuluyor..."
+            rm -rf android
+            npx cap add android
+          else
+            echo "Mevcut Android projesi algılandı, Capacitor eşitleniyor..."
+            npx cap sync android
           fi
 
           if [ -f /tmp/preserved-debug.keystore ]; then
@@ -71,6 +73,15 @@ jobs:
             cp /tmp/preserved-debug.keystore "$KEYSTORE_PATH"
             rm -f /tmp/preserved-debug.keystore
           fi
+
+          if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
+            echo "HATA: npx cap add android sonrasında android/app/build.gradle veya build.gradle.kts oluşturulamadı."
+            find android -maxdepth 3 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "Android projesi doğrulandı:"
+          ls -la android/ android/app/
 
       - name: Kalıcı debug.keystore dosyasını doğrula veya oluştur
         run: |
@@ -101,9 +112,17 @@ jobs:
         run: |
           node <<'EOF'
           const fs = require('fs');
-          const gradlePath = 'android/app/build.gradle';
-          if (!fs.existsSync(gradlePath)) {
-            console.error(`${gradlePath} bulunamadı.`);
+          const groovyPath = 'android/app/build.gradle';
+          const ktsPath = 'android/app/build.gradle.kts';
+          const isKts = fs.existsSync(ktsPath) && !fs.existsSync(groovyPath);
+          const gradlePath = fs.existsSync(groovyPath)
+            ? groovyPath
+            : fs.existsSync(ktsPath)
+              ? ktsPath
+              : null;
+
+          if (!gradlePath) {
+            console.error('Ne android/app/build.gradle ne de android/app/build.gradle.kts bulunamadı.');
             process.exit(1);
           }
 
@@ -111,55 +130,149 @@ jobs:
           const versionName = process.env.VERSION_NAME;
           let content = fs.readFileSync(gradlePath, 'utf8');
 
-          // versionCode & versionName güncelle (github.run_number ile otomatik artar)
-          content = content.replace(
-            /\bversionCode\s+\d+/,
-            `versionCode ${versionCode}`
-          );
-          content = content.replace(
-            /\bversionName\s+["'][^"']+["']/,
-            `versionName "${versionName}"`
-          );
+          if (isKts) {
+            // Kotlin DSL (build.gradle.kts)
+            if (/\bversionCode\s*=\s*\d+/.test(content)) {
+              content = content.replace(/\bversionCode\s*=\s*\d+/, `versionCode = ${versionCode}`);
+            } else if (/\bdefaultConfig\s*\{/.test(content)) {
+              content = content.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        versionCode = ${versionCode}`);
+            }
 
-          // Kalıcı android/app/debug.keystore signingConfig tanımla
-          const debugSigningBlock = `
-              signingConfigs {
-                  debug {
-                      storeFile file('debug.keystore')
-                      storePassword 'android'
-                      keyAlias 'androiddebugkey'
-                      keyPassword 'android'
-                  }
-              }
-          `;
+            if (/\bversionName\s*=\s*["'][^"']+["']/.test(content)) {
+              content = content.replace(/\bversionName\s*=\s*["'][^"']+["']/, `versionName = "${versionName}"`);
+            } else if (/\bdefaultConfig\s*\{/.test(content)) {
+              content = content.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        versionName = "${versionName}"`);
+            }
 
-          if (/signingConfigs\s*\{[\s\S]*?debug\s*\{[\s\S]*?\}/.test(content)) {
-            content = content.replace(
-              /debug\s*\{[^}]*storeFile[^}]*\}/,
-              `debug {\n            storeFile file('debug.keystore')\n            storePassword 'android'\n            keyAlias 'androiddebugkey'\n            keyPassword 'android'\n        }`
-            );
-          } else if (/\bandroid\s*\{/.test(content)) {
-            content = content.replace(/\bandroid\s*\{/, (match) => `${match}\n${debugSigningBlock}`);
-          }
+            const ktsDebugSigningBody = [
+              '        getByName("debug") {',
+              '            storeFile = file("debug.keystore")',
+              '            storePassword = "android"',
+              '            keyAlias = "androiddebugkey"',
+              '            keyPassword = "android"',
+              '        }',
+            ].join('\n');
 
-          // buildTypes.debug bloğunun signingConfigs.debug kullanmasını garantile
-          if (/buildTypes\s*\{[\s\S]*?debug\s*\{/.test(content)) {
-            if (!/debug\s*\{[^}]*signingConfig\s+signingConfigs\.debug/.test(content)) {
+            if (/signingConfigs\s*\{[\s\S]*?(getByName\("debug"\)|create\("debug"\)|debug)\s*\{[^}]*\}/.test(content)) {
               content = content.replace(
-                /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
-                `$1\n            signingConfig signingConfigs.debug`
+                /(signingConfigs\s*\{[\s\S]*?)(?:getByName\("debug"\)|create\("debug"\)|debug)\s*\{[^}]*\}/,
+                `$1getByName("debug") {\n            storeFile = file("debug.keystore")\n            storePassword = "android"\n            keyAlias = "androiddebugkey"\n            keyPassword = "android"\n        }`
+              );
+            } else if (/signingConfigs\s*\{/.test(content)) {
+              content = content.replace(/signingConfigs\s*\{/, (m) => `${m}\n${ktsDebugSigningBody}`);
+            } else if (/\bandroid\s*\{/.test(content)) {
+              content = content.replace(
+                /\bandroid\s*\{/,
+                (m) => `${m}\n    signingConfigs {\n${ktsDebugSigningBody}\n    }`
               );
             }
-          } else if (/buildTypes\s*\{/.test(content)) {
-            content = content.replace(
-              /(buildTypes\s*\{)/,
-              `$1\n        debug {\n            signingConfig signingConfigs.debug\n        }`
-            );
+
+            if (/buildTypes\s*\{[\s\S]*?(getByName\("debug"\)|debug)\s*\{/.test(content)) {
+              if (!/buildTypes\s*\{[\s\S]*?(?:getByName\("debug"\)|debug)\s*\{[^}]*signingConfig\s*=/.test(content)) {
+                content = content.replace(
+                  /(buildTypes\s*\{[\s\S]*?(?:getByName\("debug"\)|debug)\s*\{)/,
+                  `$1\n            signingConfig = signingConfigs.getByName("debug")`
+                );
+              }
+            } else if (/buildTypes\s*\{/.test(content)) {
+              content = content.replace(
+                /(buildTypes\s*\{)/,
+                `$1\n        getByName("debug") {\n            signingConfig = signingConfigs.getByName("debug")\n        }`
+              );
+            }
+          } else {
+            // Groovy DSL (build.gradle)
+            if (/\bversionCode\s+\d+/.test(content)) {
+              content = content.replace(/\bversionCode\s+\d+/, `versionCode ${versionCode}`);
+            } else if (/\bdefaultConfig\s*\{/.test(content)) {
+              content = content.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        versionCode ${versionCode}`);
+            }
+
+            if (/\bversionName\s+["'][^"']+["']/.test(content)) {
+              content = content.replace(/\bversionName\s+["'][^"']+["']/, `versionName "${versionName}"`);
+            } else if (/\bdefaultConfig\s*\{/.test(content)) {
+              content = content.replace(/\bdefaultConfig\s*\{/, (m) => `${m}\n        versionName "${versionName}"`);
+            }
+
+            const groovyDebugSigningBlock = [
+              '    signingConfigs {',
+              '        debug {',
+              "            storeFile file('debug.keystore')",
+              "            storePassword 'android'",
+              "            keyAlias 'androiddebugkey'",
+              "            keyPassword 'android'",
+              '        }',
+              '    }',
+            ].join('\n');
+
+            if (/signingConfigs\s*\{[\s\S]*?debug\s*\{[^}]*\}/.test(content)) {
+              content = content.replace(
+                /(signingConfigs\s*\{[\s\S]*?)debug\s*\{[^}]*\}/,
+                `$1debug {\n            storeFile file('debug.keystore')\n            storePassword 'android'\n            keyAlias 'androiddebugkey'\n            keyPassword 'android'\n        }`
+              );
+            } else if (/signingConfigs\s*\{/.test(content)) {
+              content = content.replace(
+                /signingConfigs\s*\{/,
+                (m) => `${m}\n        debug {\n            storeFile file('debug.keystore')\n            storePassword 'android'\n            keyAlias 'androiddebugkey'\n            keyPassword 'android'\n        }`
+              );
+            } else if (/\bandroid\s*\{/.test(content)) {
+              content = content.replace(/\bandroid\s*\{/, (m) => `${m}\n${groovyDebugSigningBlock}`);
+            }
+
+            if (/buildTypes\s*\{[\s\S]*?debug\s*\{/.test(content)) {
+              if (!/buildTypes\s*\{[\s\S]*?debug\s*\{[^}]*signingConfig\s+signingConfigs\.debug/.test(content)) {
+                content = content.replace(
+                  /(buildTypes\s*\{[\s\S]*?debug\s*\{)/,
+                  `$1\n            signingConfig signingConfigs.debug`
+                );
+              }
+            } else if (/buildTypes\s*\{/.test(content)) {
+              content = content.replace(
+                /(buildTypes\s*\{)/,
+                `$1\n        debug {\n            signingConfig signingConfigs.debug\n        }`
+              );
+            }
           }
 
           fs.writeFileSync(gradlePath, content, 'utf8');
-          console.log(`Güncellendi: versionCode=${versionCode}, versionName=${versionName}`);
+          console.log(`Güncellendi (${gradlePath}): versionCode=${versionCode}, versionName=${versionName}`);
           EOF
+
+      - name: Uygulama simgesini Android mipmap klasörlerine uygula
+        run: |
+          if [ -f public/pwa-512x512.png ] && [ -d android/app/src/main/res ]; then
+            if command -v convert >/dev/null 2>&1; then
+              echo "Android uygulama simgeleri güncelleniyor..."
+              FG_SRC="public/pwa-maskable-512x512.png"
+              [ ! -f "$FG_SRC" ] && FG_SRC="public/pwa-512x512.png"
+
+              update_density() {
+                local density="$1"
+                local launcher_px="$2"
+                local fg_px="$3"
+                local dir="android/app/src/main/res/mipmap-${density}"
+                mkdir -p "$dir"
+                convert public/pwa-512x512.png -resize "${launcher_px}x${launcher_px}" -strip "$dir/ic_launcher.png"
+                convert "$FG_SRC" -resize "${fg_px}x${fg_px}" -strip "$dir/ic_launcher_foreground.png"
+                convert public/pwa-512x512.png -resize "${launcher_px}x${launcher_px}" \
+                  \( +clone -alpha extract -draw "fill black polygon 0,0 0,${launcher_px} ${launcher_px},${launcher_px} ${launcher_px},0 fill white circle $((launcher_px/2)),$((launcher_px/2)) $((launcher_px/2)),0" \) \
+                  -alpha off -compose CopyOpacity -composite -strip "$dir/ic_launcher_round.png"
+              }
+
+              update_density mdpi 48 108
+              update_density hdpi 72 162
+              update_density xhdpi 96 216
+              update_density xxhdpi 144 324
+              update_density xxxhdpi 192 432
+
+              if [ -f android/app/src/main/res/values/ic_launcher_background.xml ]; then
+                sed -i 's|<color name="ic_launcher_background">.*</color>|<color name="ic_launcher_background">#0D0F12</color>|g' android/app/src/main/res/values/ic_launcher_background.xml
+              fi
+              echo "Android uygulama simgeleri başarıyla uygulandı."
+            else
+              echo "ImageMagick bulunamadı, varsayılan simgeler kullanılacak."
+            fi
+          fi
 
       - name: Web çıktısını Android projesine eşitle
         run: |

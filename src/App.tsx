@@ -1275,9 +1275,19 @@ function StudioApp() {
     <div className="flex h-dvh flex-col overflow-hidden bg-[#FAF9F5] text-slate-900 dark:bg-[#111317] dark:text-[#F3F4F6]">
       {/* Compact Top App Bar (48px — aggregate mobile sticky height 108px <= 15%) */}
       <header className="pt-safe z-30 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-[#FAF9F5]/95 px-4 backdrop-blur-md dark:border-[#222732] dark:bg-[#14171D]/95">
-        <span className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0">
-          Studio Cep
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <img
+            src="/pwa-192x192.png"
+            alt=""
+            width={26}
+            height={26}
+            referrerPolicy="no-referrer"
+            className="h-[26px] w-[26px] rounded-lg object-cover ring-1 ring-slate-200/80 dark:ring-white/10"
+          />
+          <span className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0">
+            Studio Cep
+          </span>
+        </div>
 
         <nav className="hidden items-center gap-6 text-sm font-medium text-slate-500 lg:flex dark:text-slate-400">
           <button

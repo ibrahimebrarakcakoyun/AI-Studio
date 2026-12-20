@@ -1,0 +1,6 @@
+{
+  "name": "Studio Cep",
+  "description": "Google AI Studio için cepten tam kontrol sunan, bulut senkronizasyonlu mobil prompt ve Gemini çalışma stüdyosu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -49,6 +49,8 @@ import {RunSettingsPanel} from './components/RunSettingsPanel';
 import {AccountPanel} from './components/AccountPanel';
 import {NewPromptModal} from './components/NewPromptModal';
 import {ConfirmDialog} from './components/ConfirmDialog';
+import {UpdateBanner} from './components/UpdateBanner';
+import {UpdateCheckResult, checkForAppUpdate} from './lib/appUpdater';
 
 import {
   NoteColorId,
@@ -145,6 +147,12 @@ function StudioApp() {
   const [confirmState, setConfirmState] = useState<PendingConfirmation | null>(null);
   const [isConfirmBusy, setIsConfirmBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult>({
+    state: 'idle',
+    checkedAt: 0,
+  });
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const updateAbortRef = useRef<AbortController | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -272,6 +280,39 @@ function StudioApp() {
       void loadDriveLibrary(token, allDriveMode);
     }
   }, [needsAuth, token, allDriveMode, loadDriveLibrary]);
+
+  // Check GitHub Releases once on app launch
+  const runUpdateCheck = useCallback(async (showCheckingState: boolean) => {
+    updateAbortRef.current?.abort();
+    const controller = new AbortController();
+    updateAbortRef.current = controller;
+
+    if (showCheckingState) {
+      setUpdateInfo((prev) => ({...prev, state: 'checking'}));
+    }
+
+    try {
+      const result = await checkForAppUpdate(controller.signal);
+      if (controller.signal.aborted) return;
+      setUpdateInfo(result);
+      if (result.state === 'available') {
+        setUpdateBannerDismissed(false);
+      }
+    } catch {
+      // Ignore abort errors
+    } finally {
+      if (updateAbortRef.current === controller) {
+        updateAbortRef.current = null;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void runUpdateCheck(false);
+    return () => {
+      updateAbortRef.current?.abort();
+    };
+  }, [runUpdateCheck]);
 
   // Cancel any in-flight stream on unmount
   useEffect(() => {
@@ -821,11 +862,21 @@ function StudioApp() {
 
   if (needsAuth || !user) {
     return (
-      <SignInScreen
-        onSignIn={handleSignIn}
-        isSigningIn={isSigningIn}
-        notice={authNotice}
-      />
+      <div className="flex min-h-dvh flex-col bg-[#FAF9F5] dark:bg-[#111317]">
+        {!updateBannerDismissed && updateInfo.state === 'available' && (
+          <UpdateBanner
+            update={updateInfo}
+            onDismiss={() => setUpdateBannerDismissed(true)}
+          />
+        )}
+        <div className="flex-1">
+          <SignInScreen
+            onSignIn={handleSignIn}
+            isSigningIn={isSigningIn}
+            notice={authNotice}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -884,6 +935,14 @@ function StudioApp() {
         </button>
       </header>
 
+      {/* Dismissible launch update banner */}
+      {!updateBannerDismissed && updateInfo.state === 'available' && (
+        <UpdateBanner
+          update={updateInfo}
+          onDismiss={() => setUpdateBannerDismissed(true)}
+        />
+      )}
+
       {/* Main Content Area */}
       <main className="relative flex min-h-0 flex-1 overflow-hidden pb-[60px] lg:pb-0">
         {mobileTab === 'account' ? (
@@ -893,6 +952,8 @@ function StudioApp() {
               folder={folder}
               promptCount={files.length}
               theme={theme}
+              updateInfo={updateInfo}
+              onCheckUpdate={() => void runUpdateCheck(true)}
               onToggleTheme={() =>
                 setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
               }

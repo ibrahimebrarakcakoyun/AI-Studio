@@ -2,13 +2,17 @@ import React from 'react';
 import {User} from 'firebase/auth';
 import {ExternalLink, LogOut, Moon, Sun} from 'lucide-react';
 import {DriveFileItem, ThemeMode} from '../types/studio';
+import {UpdateCheckResult} from '../lib/appUpdater';
 import {PWAInstallButton} from './PWAInstallButton';
+import {UpdateCard} from './UpdateCard';
 
 interface AccountPanelProps {
   user: User;
   folder: DriveFileItem | null;
   promptCount: number;
   theme: ThemeMode;
+  updateInfo: UpdateCheckResult;
+  onCheckUpdate: () => void;
   onToggleTheme: () => void;
   onSignOut: () => void;
 }
@@ -18,6 +22,8 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
   folder,
   promptCount,
   theme,
+  updateInfo,
+  onCheckUpdate,
   onToggleTheme,
   onSignOut,
 }) => {
@@ -54,6 +60,8 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
       </section>
 
       <PWAInstallButton variant="card" />
+
+      <UpdateCard update={updateInfo} onCheckNow={onCheckUpdate} />
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#262B35] dark:bg-[#171A21]">
         <div className="flex items-center justify-between gap-3">

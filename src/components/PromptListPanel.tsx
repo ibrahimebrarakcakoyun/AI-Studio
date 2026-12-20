@@ -18,6 +18,7 @@ interface PromptListPanelProps {
   selectedFileId: string | null;
   folderName: string | null;
   hasFolder: boolean;
+  hasDriveToken: boolean;
   allDriveMode: boolean;
   starredOnly: boolean;
   searchQuery: string;
@@ -42,6 +43,7 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
   selectedFileId,
   folderName,
   hasFolder,
+  hasDriveToken,
   allDriveMode,
   starredOnly,
   searchQuery,
@@ -63,8 +65,12 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const visibleFiles = files.filter((f) => {
     if (starredOnly && !f.starred) return false;
-    if (normalizedQuery && !f.name.toLowerCase().includes(normalizedQuery)) {
-      return false;
+    if (normalizedQuery) {
+      const inName = f.name.toLowerCase().includes(normalizedQuery);
+      const inDesc = Boolean(
+        f.description && f.description.toLowerCase().includes(normalizedQuery),
+      );
+      if (!inName && !inDesc) return false;
     }
     return true;
   });
@@ -115,7 +121,7 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
             onClick={onRefresh}
             disabled={isLoading}
             title="Yenile"
-            aria-label="Google Drive listesini yenile"
+            aria-label="Listeyi yenile"
             className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl border border-slate-200/90 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-[#282D37] dark:bg-[#171A21] dark:text-slate-200 dark:hover:bg-[#1F242E]"
           >
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
@@ -203,7 +209,7 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
               />
             ))}
           </div>
-        ) : !hasFolder && !allDriveMode && files.length === 0 ? (
+        ) : hasDriveToken && !hasFolder && !allDriveMode && files.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-10 text-center dark:border-[#2C323E] dark:bg-[#161920]">
             <FolderPlus className="h-8 w-8 text-slate-400" />
             <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -231,20 +237,34 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
             </div>
           </div>
         ) : visibleFiles.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-5 py-12 text-center">
-            <p className="text-sm text-slate-500 dark:text-slate-400">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/90 bg-white/60 px-5 py-10 text-center dark:border-[#2A303B] dark:bg-[#161920]">
+            <p className="font-display text-sm font-semibold text-slate-900 dark:text-white">
               {searchQuery || starredOnly
                 ? 'Aramaya uyan not bulunamadı.'
-                : 'Henüz kayıtlı prompt yok.'}
+                : 'Henüz not yok'}
             </p>
             {!searchQuery && !starredOnly && (
-              <button
-                type="button"
-                onClick={onCreateNewPrompt}
-                className="mt-4 min-h-[44px] rounded-2xl bg-slate-900 px-5 text-sm font-medium text-white dark:bg-slate-100 dark:text-slate-900"
-              >
-                İlk Notu Oluştur
-              </button>
+              <>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  İlk notunuzu oluşturun veya hemen sohbete başlayın.
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onCreateNewPrompt}
+                    className="min-h-[42px] rounded-xl bg-[#EAB308] px-4 text-xs font-bold text-slate-950 transition-colors hover:bg-[#CA8A04] dark:bg-[#FACC15]"
+                  >
+                    Yeni Not
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStartQuickChat}
+                    className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2E3543] dark:bg-[#1C2029] dark:text-slate-200"
+                  >
+                    Hızlı Sohbet
+                  </button>
+                </div>
+              </>
             )}
           </div>
         ) : viewMode === 'grid' ? (
@@ -270,9 +290,16 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                     onClick={() => onSelectFile(file)}
                     className="flex flex-1 flex-col justify-between p-3 text-left"
                   >
-                    <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-slate-900 dark:text-[#F3F4F6]">
-                      {file.name}
-                    </h3>
+                    <div className="min-w-0">
+                      <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-slate-900 dark:text-[#F3F4F6]">
+                        {file.name}
+                      </h3>
+                      {file.description && (
+                        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-700/80 dark:text-slate-300/75">
+                          {file.description}
+                        </p>
+                      )}
+                    </div>
                     <p className="mt-3 text-[11px] text-slate-600/85 tabular-nums dark:text-slate-300/80">
                       {dateStr || 'Tarihsiz'}
                     </p>

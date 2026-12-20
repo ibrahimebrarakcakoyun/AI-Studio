@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "StudioNote": {
+      "title": "StudioNote",
+      "description": "Cloud-synced AI Studio prompt/note document owned by a single authenticated user, with offline-first local cache support.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the note owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the prompt or note.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "model": {
+          "type": "string",
+          "description": "Selected Gemini model identifier.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "systemInstruction": {
+          "type": "string",
+          "description": "System instruction text for the prompt.",
+          "maxLength": 8000
+        },
+        "thinkingLevel": {
+          "type": "string",
+          "description": "Model thinking depth level.",
+          "enum": ["minimal", "low", "medium", "high"]
+        },
+        "responseMimeType": {
+          "type": "string",
+          "description": "Expected response MIME format.",
+          "enum": ["text/plain", "application/json"]
+        },
+        "enableSearchAsATool": {
+          "type": "boolean",
+          "description": "Whether Google Search grounding is enabled."
+        },
+        "enableBrowseAsATool": {
+          "type": "boolean",
+          "description": "Whether URL Context tool is enabled."
+        },
+        "colorId": {
+          "type": "string",
+          "description": "RenkNot pastel card color identifier.",
+          "enum": ["paper", "yellow", "sky", "mint", "peach", "lavender", "rose"]
+        },
+        "starred": {
+          "type": "boolean",
+          "description": "Whether the note is starred."
+        },
+        "trashed": {
+          "type": "boolean",
+          "description": "Soft-delete trash flag."
+        },
+        "driveFileId": {
+          "type": "string",
+          "description": "Optional linked Google Drive file ID.",
+          "maxLength": 128
+        },
+        "driveMimeType": {
+          "type": "string",
+          "description": "Optional linked Google Drive MIME type.",
+          "maxLength": 120
+        },
+        "previewText": {
+          "type": "string",
+          "description": "Compact text preview for card lists.",
+          "maxLength": 300
+        },
+        "chunks": {
+          "type": "array",
+          "description": "Bounded list of conversation message chunks (max 100 entries)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "model",
+        "systemInstruction",
+        "thinkingLevel",
+        "responseMimeType",
+        "enableSearchAsATool",
+        "enableBrowseAsATool",
+        "colorId",
+        "starred",
+        "trashed",
+        "previewText",
+        "chunks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Synced UI preferences for an authenticated user (no PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"]
+        },
+        "viewMode": {
+          "type": "string",
+          "enum": ["grid", "list"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "theme", "viewMode", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/notes/{noteId}": {
+      "schema": {"$ref": "#/entities/StudioNote"},
+      "description": "Owner-isolated cloud-synced notes and AI Studio prompts for each signed-in user."
+    },
+    "/users/{userId}/meta/preferences": {
+      "schema": {"$ref": "#/entities/UserPreferences"},
+      "description": "Owner-isolated synced theme and view preferences."
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -112,6 +112,16 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Reset per-note transient UI state when switching between notes
+  useEffect(() => {
+    setSubTab('chat');
+    setColorPickerOpen(false);
+    setMenuOpen(false);
+    setEditingChunkId(null);
+    setVariableValues({});
+    setAttachments([]);
+  }, [file?.id]);
+
   const variables = useMemo(() => {
     if (!draft) return [];
     const combined = [
@@ -194,7 +204,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
             onClick={onCreateNew}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#171A21] dark:text-slate-200"
           >
-            <span>Drive’da Oluştur</span>
+            <span>Yeni Not</span>
           </button>
         </div>
       </div>
@@ -264,7 +274,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
             type="button"
             disabled={isSaving || (!isDirty && Boolean(file))}
             onClick={() => onSave(subTab === 'json' ? 'raw' : 'structured')}
-            aria-label="Drive'a kaydet"
+            aria-label="Notu kaydet"
             className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-medium text-white whitespace-nowrap transition-opacity hover:bg-slate-800 disabled:opacity-35 dark:bg-white dark:text-slate-900"
           >
             <Save className="h-3.5 w-3.5" />
@@ -376,7 +386,11 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
                       className="flex min-h-[44px] w-full items-center gap-2.5 px-4 text-left text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/35"
                     >
                       <Trash2 className="h-4 w-4" />
-                      <span>Çöp kutusuna taşı</span>
+                      <span>
+                        {file.mimeType === 'application/x-studio-cep-note'
+                          ? 'Notu sil'
+                          : 'Çöp kutusuna taşı'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -672,21 +686,30 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
                             Kaynaklar
                           </p>
                           <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                            {chunk.sources.map((src, i) => (
-                              <li key={`${src.url}_${i}`}>
-                                <a
-                                  href={src.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-blue-700 underline-offset-2 hover:underline dark:text-sky-300"
-                                >
-                                  <span className="max-w-[190px] truncate">
-                                    {src.title || src.url}
-                                  </span>
-                                  <ExternalLink className="h-3 w-3 shrink-0" />
-                                </a>
-                              </li>
-                            ))}
+                            {chunk.sources
+                              .filter((src) => {
+                                try {
+                                  const u = new URL(src.url);
+                                  return u.protocol === 'https:' || u.protocol === 'http:';
+                                } catch {
+                                  return false;
+                                }
+                              })
+                              .map((src, i) => (
+                                <li key={`${src.url}_${i}`}>
+                                  <a
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-blue-700 underline-offset-2 hover:underline dark:text-sky-300"
+                                  >
+                                    <span className="max-w-[190px] truncate">
+                                      {src.title || src.url}
+                                    </span>
+                                    <ExternalLink className="h-3 w-3 shrink-0" />
+                                  </a>
+                                </li>
+                              ))}
                           </ul>
                         </div>
                       )}

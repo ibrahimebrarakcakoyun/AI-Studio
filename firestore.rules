@@ -1,0 +1,207 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidThinkingLevel(level) {
+      return level in ['minimal', 'low', 'medium', 'high'];
+    }
+
+    function isValidResponseMime(mime) {
+      return mime in ['text/plain', 'application/json'];
+    }
+
+    function isValidColorId(colorId) {
+      return colorId in ['paper', 'yellow', 'sky', 'mint', 'peach', 'lavender', 'rose'];
+    }
+
+    function isValidChunksList(chunks) {
+      return chunks is list &&
+        chunks.size() <= 100 &&
+        (chunks.size() == 0 || chunks[0] is map);
+    }
+
+    function isValidOptionalDriveFields(data) {
+      return (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128)) &&
+        (!('driveMimeType' in data) || (data.driveMimeType is string && data.driveMimeType.size() <= 120));
+    }
+
+    function isValidStudioNote(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'model',
+          'systemInstruction',
+          'thinkingLevel',
+          'responseMimeType',
+          'enableSearchAsATool',
+          'enableBrowseAsATool',
+          'colorId',
+          'starred',
+          'trashed',
+          'previewText',
+          'chunks',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'model',
+          'systemInstruction',
+          'thinkingLevel',
+          'responseMimeType',
+          'enableSearchAsATool',
+          'enableBrowseAsATool',
+          'colorId',
+          'starred',
+          'trashed',
+          'driveFileId',
+          'driveMimeType',
+          'previewText',
+          'chunks',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        data.systemInstruction is string && data.systemInstruction.size() <= 8000 &&
+        data.thinkingLevel is string && isValidThinkingLevel(data.thinkingLevel) &&
+        data.responseMimeType is string && isValidResponseMime(data.responseMimeType) &&
+        data.enableSearchAsATool is bool &&
+        data.enableBrowseAsATool is bool &&
+        data.colorId is string && isValidColorId(data.colorId) &&
+        data.starred is bool &&
+        data.trashed is bool &&
+        data.previewText is string && data.previewText.size() <= 300 &&
+        isValidChunksList(data.chunks) &&
+        isValidOptionalDriveFields(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.keys().hasAll(['ownerId', 'theme', 'viewMode', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'theme', 'viewMode', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.theme in ['dark', 'light'] &&
+        data.viewMode in ['grid', 'list'] &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(noteId);
+
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(noteId) &&
+        isValidStudioNote(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(noteId) &&
+        isValidStudioNote(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'model',
+          'systemInstruction',
+          'thinkingLevel',
+          'responseMimeType',
+          'enableSearchAsATool',
+          'enableBrowseAsATool',
+          'colorId',
+          'starred',
+          'trashed',
+          'driveFileId',
+          'driveMimeType',
+          'previewText',
+          'chunks',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(noteId) &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/meta/{prefId} {
+      allow get: if isOwner(userId) && isValidId(userId) && prefId == 'preferences';
+
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        prefId == 'preferences' &&
+        isValidPreferences(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        prefId == 'preferences' &&
+        isValidPreferences(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'theme',
+          'viewMode',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        prefId == 'preferences' &&
+        existing().ownerId == request.auth.uid;
+    }
+  }
+}

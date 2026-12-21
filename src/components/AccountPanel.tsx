@@ -259,8 +259,8 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
                         Yerel / Çevrimdışı Mod
                       </p>
                       <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                        Google hesabınızla giriş yaptığınızda uygulamalarınız,
-                        sohbetleriniz ve AI Studio Drive dosyalarınız eşitlenir.
+                        Google hesabınızla giriş yaptığınızda uygulamalarınız ve
+                        AI Studio Drive dosyalarınız eşitlenir.
                       </p>
                     </div>
                   </div>
@@ -347,10 +347,10 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                      Sohbet Geçmişi ve Drive
+                      Google Drive
                     </p>
                     <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                      Kayıtlı sohbetler ve Drive dosyaları
+                      AI Studio klasörü ve tüm dosyalar
                     </p>
                   </div>
                 </div>

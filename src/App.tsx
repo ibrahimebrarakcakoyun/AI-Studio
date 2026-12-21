@@ -1,11 +1,10 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {User} from 'firebase/auth';
 import {
-  History,
+  HardDrive,
   LayoutGrid,
   Moon,
   Settings,
-  Sparkles,
   Sun,
   User as UserIcon,
   WifiOff,
@@ -25,42 +24,17 @@ import {
 } from './lib/inAppBrowser';
 import {InAppViewerModal} from './components/InAppViewerModal';
 import {
-  deleteCloudNote,
-  fetchCloudNotes,
   fetchCloudPreferences,
   saveCloudPreferences,
-  upsertCloudNote,
 } from './lib/cloudSyncRepo';
 import {
-  CachedStudioNote,
-  cachedNoteToDriveItem,
-  cachedNoteToDraft,
-  draftToCachedNote,
-  generateNoteId,
-  getPendingSyncCount,
-  loadDriveContentCache,
-  loadOfflineNotes,
-  mergeCloudAndLocalNotes,
-  removeOfflineNote,
-  saveDriveContentCache,
-  saveOfflineNotes,
-  upsertOfflineNote,
-} from './lib/offlineStore';
-import {
   DriveAuthError,
-  buildAIStudioJsonPayload,
-  buildDraftFromParsed,
-  buildNewAIStudioPromptObject,
   createAIStudioFolder,
-  createPromptFileInDrive,
   downloadFileContent,
-  duplicateFileInDrive,
   findAIStudioFolder,
   findAppletAccessHistoryFile,
   listAppletFilesInDrive,
   listPromptFilesInFolder,
-  parseAIStudioPrompt,
-  updateFileContent,
   updateFileMetadata,
 } from './lib/driveApi';
 import {
@@ -72,25 +46,17 @@ import {
   saveCachedDriveApplets,
   saveStarredAppletIds,
 } from './lib/appletHistory';
-import {streamGeminiPrompt} from './lib/geminiClient';
 import {
-  AIStudioChunk,
   AppTab,
   DriveFileItem,
-  LocalAttachment,
   PendingConfirmation,
-  PromptDraftState,
-  RunErrorState,
   ThemeMode,
 } from './types/studio';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import {PromptListPanel} from './components/PromptListPanel';
 import {HistoryScreen} from './components/HistoryScreen';
-import {PromptEditorPanel} from './components/PromptEditorPanel';
-import {RunSettingsPanel} from './components/RunSettingsPanel';
 import {AccountPanel} from './components/AccountPanel';
-import {NewPromptModal} from './components/NewPromptModal';
 import {ProjectFormValues, ProjectModal} from './components/ProjectModal';
 import {
   ProjectDetailModal,
@@ -123,36 +89,10 @@ import {
   upsertCloudProject,
   upsertLocalProject,
 } from './lib/projectsStore';
-
-import {
-  NoteColorId,
-  getNoteColorTheme,
-  loadNoteColorMap,
-  resolveFileColor,
-  saveNoteColorMap,
-} from './lib/noteColors';
+import {NoteColorId, loadNoteColorMap} from './lib/noteColors';
 
 const THEME_KEY = 'studio_cep_theme';
 const VIEW_MODE_KEY = 'studio_cep_view_mode';
-
-function makeEmptyQuickDraft(): PromptDraftState {
-  return {
-    title: 'Yeni Sohbet',
-    systemInstruction: '',
-    model: 'gemini-helium',
-    runModel: 'gemini-helium',
-    thinkingLevel: 'medium',
-    temperature: '',
-    topP: '',
-    maxOutputTokens: '',
-    responseMimeType: 'text/plain',
-    enableSearchAsATool: false,
-    enableBrowseAsATool: false,
-    enableCodeExecution: false,
-    chunks: [],
-    rawJsonText: '',
-  };
-}
 
 function StudioApp() {
   const isOnline = useOnlineStatus();
@@ -166,29 +106,24 @@ function StudioApp() {
     }
   });
 
-  // Auth session state (non-blocking: app opens directly into workspace)
+  // Auth session state
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
 
-  // Offline-first notes & cloud sync status
-  const [offlineNotes, setOfflineNotes] = useState<CachedStudioNote[]>(() =>
-    loadOfflineNotes(),
-  );
+  // Cloud sync status
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const syncInFlightRef = useRef(false);
-  const offlineNotesRef = useRef<CachedStudioNote[]>(offlineNotes);
   const themeRef = useRef<ThemeMode>(theme);
-  useEffect(() => {
-    offlineNotesRef.current = offlineNotes;
-  }, [offlineNotes]);
   useEffect(() => {
     themeRef.current = theme;
   }, [theme]);
 
-  // Navigation
+  // Navigation (3 clean tabs: Uygulamalarım, Drive, Ayarlar)
   const [mobileTab, setMobileTab] = useState<AppTab>('prompts');
 
   // Drive library state
@@ -208,35 +143,13 @@ function StudioApp() {
   useEffect(() => {
     viewModeRef.current = viewMode;
   }, [viewMode]);
-  const [colorMap, setColorMap] = useState<Record<string, NoteColorId>>(() =>
+  const [colorMap] = useState<Record<string, NoteColorId>>(() =>
     loadNoteColorMap(),
   );
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
 
-  // Selected prompt / quick chat state
-  const [selectedFile, setSelectedFile] = useState<DriveFileItem | null>(null);
-  const [originalJson, setOriginalJson] = useState<Record<string, unknown> | null>(null);
-  const [draft, setDraft] = useState<PromptDraftState | null>(() => makeEmptyQuickDraft());
-  const [isLoadingPrompt, setIsLoadingPrompt] = useState(false);
-  const [promptError, setPromptError] = useState<string | null>(null);
-  const [isDirty, setIsDirty] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-
-  // Live Gemini streaming & free-tier quota cooldown state
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [streamingText, setStreamingText] = useState('');
-  const [streamingThought, setStreamingThought] = useState('');
-  const [runError, setRunError] = useState<RunErrorState | null>(null);
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
-  const abortRef = useRef<AbortController | null>(null);
-
-  // UI feedback / dialogs
-  const [newModalOpen, setNewModalOpen] = useState(false);
-  const [isCreating, setIsCreating] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
-  const [editorReturnTab, setEditorReturnTab] = useState<'prompts' | 'history'>('prompts');
+  // Google AI Studio My apps (applet_access_history.json) & synced shortcuts
   const [driveApplets, setDriveApplets] = useState<ParsedAIStudioApplet[]>([]);
   const [starredAppletIds, setStarredAppletIds] = useState<string[]>([]);
   const userUidRef = useRef<string | null>(null);
@@ -251,6 +164,7 @@ function StudioApp() {
       setStarredAppletIds([]);
     }
   }, [user?.uid]);
+
   const [customProjects, setCustomProjects] = useState<StudioProjectRecord[]>(() =>
     loadLocalProjects(),
   );
@@ -258,6 +172,8 @@ function StudioApp() {
   useEffect(() => {
     customProjectsRef.current = customProjects;
   }, [customProjects]);
+
+  // Modals & UI feedback
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<StudioProjectRecord | null>(null);
   const [projectInitialValues, setProjectInitialValues] =
@@ -268,6 +184,8 @@ function StudioApp() {
   const [isConfirmBusy, setIsConfirmBusy] = useState(false);
   const [inAppTarget, setInAppTarget] = useState<InAppViewerTarget | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // In-app Android APK updater
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult>({
     state: 'idle',
     checkedAt: 0,
@@ -288,60 +206,41 @@ function StudioApp() {
   const handleOpenInAppUrl = useCallback(
     (url: string, title: string) => {
       if (!isSafeHttpUrl(url)) {
-        showToast('Geçersiz bağlantı.');
+        showToast('Geçersiz veya güvensiz bağlantı.');
         return;
       }
-      if (tryOpenNativeInAppUrl(url, title, themeRef.current === 'dark')) {
+      if (tryOpenNativeInAppUrl(url, title, theme === 'dark')) {
         return;
       }
       setInAppTarget({url, title});
     },
-    [showToast],
+    [theme, showToast],
+  );
+
+  const handleOpenDriveFile = useCallback(
+    (file: DriveFileItem) => {
+      const targetUrl =
+        file.webViewLink && isSafeHttpUrl(file.webViewLink)
+          ? file.webViewLink
+          : `https://drive.google.com/file/d/${encodeURIComponent(file.id)}/view`;
+      handleOpenInAppUrl(targetUrl, file.name);
+    },
+    [handleOpenInAppUrl],
   );
 
   const handleCopyText = useCallback(
-    (text: string, label?: string) => {
-      if (navigator.clipboard?.writeText) {
-        void navigator.clipboard
-          .writeText(text)
-          .then(() => showToast(label || `“${text}” panoya kopyalandı.`))
-          .catch(() => showToast(text));
-      } else {
-        showToast(text);
+    async (text: string, customMessage?: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(customMessage || `“${text}” panoya kopyalandı.`);
+      } catch {
+        showToast(customMessage || text);
       }
     },
     [showToast],
   );
 
-  const handleOpenGeminiForProject = useCallback((projectName: string) => {
-    abortRef.current?.abort();
-    setIsStreaming(false);
-    setStreamingText('');
-    setStreamingThought('');
-    setRunError(null);
-    setSelectedFile(null);
-    setOriginalJson(null);
-    setDraft({
-      ...makeEmptyQuickDraft(),
-      title: `${projectName} — Sohbet`,
-      systemInstruction: `Kullanıcı "${projectName}" adlı Google AI Studio uygulaması üzerinde çalışıyor. Kısa, net ve uygulamaya yönelik yardımcı ol.`,
-    });
-    setIsDirty(false);
-    setSelectedProject(null);
-    setEditorReturnTab('prompts');
-    setMobileTab('editor');
-  }, []);
-
-  // Countdown timer when free-tier rate limit hits
-  useEffect(() => {
-    if (cooldownSeconds <= 0) return;
-    const timer = window.setTimeout(() => {
-      setCooldownSeconds((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [cooldownSeconds]);
-
-  // Apply Tailwind v4 dark class & sync Android status/navigation bars (RenkNot style)
+  // Apply Tailwind v4 dark class & sync Android status/navigation bars
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -364,6 +263,12 @@ function StudioApp() {
       // ignore storage errors
     }
   }, [viewMode]);
+
+  const handleAuthExpired = useCallback(() => {
+    clearAccessToken();
+    setToken(null);
+    showToast('Drive oturum süresi doldu. Projeleriniz bulutta ve cihazda güvende.');
+  }, [showToast]);
 
   const handleSaveCustomProject = async (
     values: ProjectFormValues,
@@ -400,7 +305,7 @@ function StudioApp() {
             upsertLocalProject(list, {...record, syncStatus: 'synced'}),
           );
         } catch {
-          // Keep locally queued if cloud write fails (e.g. offline/rules)
+          // Keep queued locally if cloud write fails temporarily
         }
       }
 
@@ -408,7 +313,7 @@ function StudioApp() {
       setEditingProject(null);
       setProjectInitialValues(null);
       setSelectedProject(null);
-      showToast(prev ? 'Proje güncellendi.' : 'Proje eklendi.');
+      showToast(prev ? 'Uygulama güncellendi.' : 'Uygulama eklendi.');
     } finally {
       setIsSavingProject(false);
     }
@@ -453,59 +358,10 @@ function StudioApp() {
         }
         setCustomProjects((list) => removeLocalProject(list, record.id));
         setSelectedProject(null);
-        showToast('Proje kaldırıldı.');
+        showToast('Uygulama kaldırıldı.');
       },
     });
   };
-
-  const handlePickColor = useCallback(
-    (colorId: NoteColorId) => {
-      const key = selectedFile?.id ?? '__quick_chat__';
-      setColorMap((prev) => {
-        const next = {...prev, [key]: colorId};
-        saveNoteColorMap(next);
-        return next;
-      });
-      if (selectedFile) {
-        const existingLocal = offlineNotesRef.current.find(
-          (n) => n.id === selectedFile.id || n.driveFileId === selectedFile.id,
-        );
-        if (existingLocal) {
-          const updated: CachedStudioNote = {
-            ...existingLocal,
-            colorId,
-            updatedAtMs: Date.now(),
-            syncStatus: 'pending_upsert',
-          };
-          setOfflineNotes((prev) => upsertOfflineNote(prev, updated));
-          if (user && isOnline) {
-            void upsertCloudNote(user.uid, updated)
-              .then(() => {
-                setOfflineNotes((prev) =>
-                  upsertOfflineNote(prev, {...updated, syncStatus: 'synced'}),
-                );
-              })
-              .catch(() => {
-                // Remains pending_upsert locally and retries on next sync.
-              });
-          }
-        }
-      }
-    },
-    [selectedFile, user, isOnline],
-  );
-
-  const activeColorTheme = selectedFile
-    ? resolveFileColor(selectedFile.id, colorMap)
-    : colorMap.__quick_chat__
-      ? getNoteColorTheme(colorMap.__quick_chat__)
-      : getNoteColorTheme('yellow');
-
-  const handleAuthExpired = useCallback(() => {
-    clearAccessToken();
-    setToken(null);
-    showToast('Drive oturum süresi doldu. Projeleriniz bulutta ve cihazda güvende.');
-  }, [showToast]);
 
   const handleToggleAppletStar = useCallback((appletId: string) => {
     setStarredAppletIds((prev) => {
@@ -537,7 +393,6 @@ function StudioApp() {
           findAppletAccessHistoryFile(activeToken, aiFolder?.id ?? null).catch(() => null),
         ]);
 
-        // Merge any .applet files located outside the main folder cleanly
         const byId = new Map<string, DriveFileItem>();
         for (const item of list) byId.set(item.id, item);
         for (const ap of globalApplets) {
@@ -545,7 +400,6 @@ function StudioApp() {
         }
         setFiles(Array.from(byId.values()));
 
-        // Parse Google AI Studio's official My apps list (applet_access_history.json)
         const historyFile =
           list.find((f) => isAppletAccessHistoryFile(f)) ?? historyFallback;
         if (historyFile) {
@@ -559,7 +413,7 @@ function StudioApp() {
             setDriveApplets(parsedApplets);
             saveCachedDriveApplets(userUidRef.current, parsedApplets);
           } catch {
-            // Keep previously cached applets if reading history fails transiently
+            // Keep cached applets if reading history fails transiently
           }
         }
       } catch (err) {
@@ -586,47 +440,7 @@ function StudioApp() {
       setIsSyncing(true);
       setSyncError(null);
       try {
-        // 1) Push pending local mutations to Firestore
-        let working = [...offlineNotesRef.current];
-        const pending = working.filter(
-          (n) =>
-            n.syncStatus === 'pending_upsert' ||
-            n.syncStatus === 'local_only' ||
-            n.syncStatus === 'pending_delete',
-        );
-
-        for (const item of pending) {
-          if (item.syncStatus === 'pending_delete') {
-            await deleteCloudNote(uid, item.id);
-            working = removeOfflineNote(working, item.id);
-          } else {
-            const toPush: CachedStudioNote = {...item, syncStatus: 'synced'};
-            await upsertCloudNote(uid, toPush);
-            working = upsertOfflineNote(working, toPush);
-          }
-        }
-
-        // 2) Pull latest cloud snapshot and merge cleanly
-        const cloudNotes = await fetchCloudNotes(uid);
-        const merged = mergeCloudAndLocalNotes(working, cloudNotes);
-        saveOfflineNotes(merged);
-        setOfflineNotes(merged);
-
-        // Apply synced note colors locally
-        setColorMap((prev) => {
-          const next = {...prev};
-          let changed = false;
-          for (const n of merged) {
-            if (n.colorId && next[n.id] !== n.colorId) {
-              next[n.id] = n.colorId;
-              changed = true;
-            }
-          }
-          if (changed) saveNoteColorMap(next);
-          return changed ? next : prev;
-        });
-
-        // 3) Sync saved AI Studio project shortcuts (best-effort)
+        // 1) Sync saved AI Studio app shortcuts
         try {
           const remoteProjects = await fetchCloudProjects(uid);
           const remoteIds = new Set(remoteProjects.map((rp) => rp.id));
@@ -658,28 +472,26 @@ function StudioApp() {
           saveLocalProjects(mergedProjects);
           setCustomProjects(mergedProjects);
         } catch {
-          // Keep local projects working if Firestore rules are still deploying
+          // Keep local projects working if Firestore is temporarily unreachable
         }
 
-        // 4) Sync lightweight theme/view preferences (one-time read)
+        // 2) Sync theme & view mode preferences
         const remotePrefs = await fetchCloudPreferences(uid).catch(() => null);
         if (remotePrefs) {
           setTheme(remotePrefs.theme);
           setViewMode(remotePrefs.viewMode);
         } else {
-          void saveCloudPreferences(uid, themeRef.current, viewModeRef.current).catch(() => {});
+          void saveCloudPreferences(uid, themeRef.current, viewModeRef.current).catch(
+            () => {},
+          );
         }
 
         setLastSyncedAt(Date.now());
         if (!opts?.silent) {
           showToast('Bulut ile eşitlendi.');
         }
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? 'Bulut eşitlemesi tamamlanamadı. Projeleriniz cihazda güvende.'
-            : 'Bulut eşitlemesi başarısız oldu.';
-        setSyncError(msg);
+      } catch {
+        setSyncError('Bulut eşitlemesi tamamlanamadı. Uygulamalarınız cihazda güvende.');
       } finally {
         syncInFlightRef.current = false;
         setIsSyncing(false);
@@ -688,7 +500,7 @@ function StudioApp() {
     [isOnline, showToast],
   );
 
-  // Initialize Firebase Auth listener quietly in background
+  // Initialize Firebase Auth
   useEffect(() => {
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
@@ -711,21 +523,21 @@ function StudioApp() {
     return unsubscribe;
   }, []);
 
-  // Load Drive files once Drive OAuth access token is available & online
+  // Load Drive files once token is ready
   useEffect(() => {
     if (user && token && isOnline) {
       void loadDriveLibrary(token, allDriveMode);
     }
   }, [user, token, isOnline, allDriveMode, loadDriveLibrary]);
 
-  // Auto-sync Firestore notes when signed in and coming back online
+  // Auto-sync Firestore projects & prefs when signed in and online
   useEffect(() => {
     if (user && isOnline) {
       void syncWithCloud(user.uid, {silent: true});
     }
   }, [user, isOnline, syncWithCloud]);
 
-  // Check GitHub Releases once on app launch
+  // Check GitHub Releases once on launch
   const runUpdateCheck = useCallback(async (showCheckingState: boolean) => {
     updateAbortRef.current?.abort();
     const controller = new AbortController();
@@ -810,13 +622,6 @@ function StudioApp() {
     }
   }, [showToast]);
 
-  // Cancel any in-flight stream on unmount
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
-
   const handleSignIn = async () => {
     setIsSigningIn(true);
     setAuthError(null);
@@ -847,7 +652,6 @@ function StudioApp() {
   };
 
   const handleSignOut = async () => {
-    abortRef.current?.abort();
     await logout();
     setUser(null);
     setToken(null);
@@ -855,682 +659,14 @@ function StudioApp() {
     setFolder(null);
     setDriveApplets([]);
     setStarredAppletIds([]);
-    setSelectedFile(null);
-    setDraft(makeEmptyQuickDraft());
-    setOriginalJson(null);
-    setLastSyncedAt(null);
-    setSyncError(null);
-    setEditorReturnTab('prompts');
-    setMobileTab('prompts');
-    showToast('Çıkış yapıldı. Yerel sohbetleriniz cihazda korundu.');
-  };
-
-  const openPromptFile = useCallback(
-    async (file: DriveFileItem, returnTo: 'prompts' | 'history' = 'history') => {
-      abortRef.current?.abort();
-      setIsStreaming(false);
-      setStreamingText('');
-      setStreamingThought('');
-      setRunError(null);
-      setSelectedFile(file);
-      setEditorReturnTab(returnTo);
-      setMobileTab('editor');
-      setIsLoadingPrompt(true);
-      setPromptError(null);
-      setIsDirty(false);
-
-      // 1) Check offline/cloud-synced local note first
-      const localMatch = offlineNotesRef.current.find(
-        (n) => n.id === file.id || n.driveFileId === file.id,
-      );
-      if (localMatch && (file.mimeType === 'application/x-studio-cep-note' || !token || !isOnline)) {
-        setOriginalJson(null);
-        setDraft(cachedNoteToDraft(localMatch));
-        setIsLoadingPrompt(false);
-        return;
-      }
-
-      // 2) Try Drive fetch when online with a Drive token, with offline cache fallback
-      if (token && isOnline) {
-        try {
-          const text = await downloadFileContent(token, file.id, file.mimeType);
-          saveDriveContentCache(file.id, text);
-          const parsed = parseAIStudioPrompt(text);
-          setOriginalJson(parsed.rawJson);
-          setDraft(buildDraftFromParsed(file.name, parsed));
-          setIsLoadingPrompt(false);
-          return;
-        } catch (err) {
-          if (err instanceof DriveAuthError) {
-            handleAuthExpired();
-          } else {
-            const cached = loadDriveContentCache(file.id);
-            if (cached) {
-              const parsed = parseAIStudioPrompt(cached);
-              setOriginalJson(parsed.rawJson);
-              setDraft(buildDraftFromParsed(file.name, parsed));
-              showToast('Çevrimdışı önbellekten açıldı.');
-              setIsLoadingPrompt(false);
-              return;
-            }
-            setPromptError(
-              err instanceof Error ? err.message : 'Prompt içeriği okunamadı.',
-            );
-            setDraft(null);
-            setIsLoadingPrompt(false);
-            return;
-          }
-        }
-      }
-
-      // 3) Offline fallback to cached Drive file or local note
-      const cachedRaw = loadDriveContentCache(file.id);
-      if (cachedRaw) {
-        const parsed = parseAIStudioPrompt(cachedRaw);
-        setOriginalJson(parsed.rawJson);
-        setDraft(buildDraftFromParsed(file.name, parsed));
-        showToast('Çevrimdışı önbellekten açıldı.');
-      } else if (localMatch) {
-        setOriginalJson(null);
-        setDraft(cachedNoteToDraft(localMatch));
-      } else {
-        setPromptError(
-          'Bu dosya henüz cihazınıza indirilmemiş. İnternet bağlantısıyla tekrar açın.',
-        );
-        setDraft(null);
-      }
-      setIsLoadingPrompt(false);
-    },
-    [token, isOnline, handleAuthExpired, showToast],
-  );
-
-  const handleStartQuickChat = () => {
-    abortRef.current?.abort();
-    setIsStreaming(false);
-    setStreamingText('');
-    setStreamingThought('');
-    setRunError(null);
-    setSelectedFile(null);
-    setOriginalJson(null);
-    setDraft(makeEmptyQuickDraft());
-    setIsDirty(false);
-    setEditorReturnTab(mobileTab === 'history' ? 'history' : 'prompts');
-    setMobileTab('editor');
-  };
-
-  const handleDraftChange = useCallback((patch: Partial<PromptDraftState>) => {
-    setDraft((prev) => (prev ? {...prev, ...patch} : prev));
-    setIsDirty(true);
-  }, []);
-
-  const persistLocalAndCloud = useCallback(
-    async (note: CachedStudioNote, opts?: {silent?: boolean}) => {
-      const status: CachedStudioNote['syncStatus'] = user ? 'pending_upsert' : 'local_only';
-      const localRecord: CachedStudioNote = {...note, syncStatus: status};
-      setOfflineNotes((prev) => upsertOfflineNote(prev, localRecord));
-      setSelectedFile(cachedNoteToDriveItem(localRecord));
-      setIsDirty(false);
-
-      if (user && isOnline) {
-        try {
-          await upsertCloudNote(user.uid, {...localRecord, syncStatus: 'synced'});
-          setOfflineNotes((prev) =>
-            upsertOfflineNote(prev, {...localRecord, syncStatus: 'synced'}),
-          );
-          setLastSyncedAt(Date.now());
-          if (!opts?.silent) showToast('Kaydedildi ve bulutla eşitlendi.');
-        } catch {
-          if (!opts?.silent) {
-            showToast('Cihazda kaydedildi. Bağlantı geldiğinde eşitlenecek.');
-          }
-        }
-      } else if (!opts?.silent) {
-        showToast(
-          user
-            ? 'Çevrimdışı kaydedildi. İnternet gelince eşitlenecek.'
-            : 'Cihaza kaydedildi.',
-        );
-      }
-    },
-    [user, isOnline, showToast],
-  );
-
-  const autoSaveDraftAfterTurn = useCallback(
-    (nextDraft: PromptDraftState, firstPromptHint?: string) => {
-      const currentFile = selectedFile;
-      const existingLocal = currentFile
-        ? offlineNotesRef.current.find(
-            (n) => n.id === currentFile.id || n.driveFileId === currentFile.id,
-          )
-        : undefined;
-
-      const rawTitle = nextDraft.title.trim();
-      const shouldAutoTitle =
-        !rawTitle || rawTitle === 'Yeni Sohbet' || rawTitle === 'Yeni Prompt';
-      const derivedTitle = shouldAutoTitle
-        ? (firstPromptHint || nextDraft.chunks.find((c) => c.role === 'user')?.text || '')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 64) || 'Gemini Sohbeti'
-        : rawTitle;
-
-      const finalDraft: PromptDraftState =
-        derivedTitle !== nextDraft.title
-          ? {...nextDraft, title: derivedTitle}
-          : nextDraft;
-
-      if (derivedTitle !== nextDraft.title) {
-        setDraft(finalDraft);
-      }
-
-      const id = existingLocal?.id || currentFile?.id || generateNoteId();
-      const record = draftToCachedNote({
-        id,
-        draft: finalDraft,
-        colorId: existingLocal?.colorId ?? colorMap[id] ?? 'sky',
-        starred: existingLocal?.starred ?? Boolean(currentFile?.starred),
-        createdAtMs: existingLocal?.createdAtMs,
-        driveFileId:
-          existingLocal?.driveFileId ??
-          (currentFile && currentFile.mimeType !== 'application/x-studio-cep-note'
-            ? currentFile.id
-            : undefined),
-        driveMimeType:
-          existingLocal?.driveMimeType ??
-          (currentFile && currentFile.mimeType !== 'application/x-studio-cep-note'
-            ? currentFile.mimeType
-            : undefined),
-        syncStatus: user ? 'pending_upsert' : 'local_only',
-      });
-
-      void persistLocalAndCloud(record, {silent: true});
-    },
-    [selectedFile, colorMap, user, persistLocalAndCloud],
-  );
-
-  const handleStopStream = () => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    if (draft && (streamingText.trim() || streamingThought.trim())) {
-      const added: AIStudioChunk[] = [];
-      if (streamingThought.trim()) {
-        added.push({
-          id: `thought_${Date.now()}`,
-          role: 'model',
-          text: streamingThought,
-          isThought: true,
-        });
-      }
-      if (streamingText.trim()) {
-        added.push({
-          id: `model_${Date.now()}`,
-          role: 'model',
-          text: streamingText,
-        });
-      }
-      const nextDraft: PromptDraftState = {
-        ...draft,
-        chunks: [...draft.chunks, ...added],
-      };
-      setDraft(nextDraft);
-      autoSaveDraftAfterTurn(nextDraft);
-    }
-    setIsStreaming(false);
-    setStreamingText('');
-    setStreamingThought('');
-  };
-
-  const handleRunPrompt = useCallback(
-    async (userText: string, attachments: LocalAttachment[]) => {
-      if (!draft || isStreaming || cooldownSeconds > 0) return;
-      setRunError(null);
-      setStreamingText('');
-      setStreamingThought('');
-
-      const nextMessages: AIStudioChunk[] = [...draft.chunks];
-      if (userText.trim() || attachments.length > 0) {
-        const userChunk: AIStudioChunk = {
-          id: `user_${Date.now()}`,
-          role: 'user',
-          text: userText,
-          hasMedia: attachments.length > 0,
-          mediaLabel:
-            attachments.length > 0
-              ? `${attachments.length} ek (${attachments[0].name})`
-              : undefined,
-        };
-        nextMessages.push(userChunk);
-        setDraft((prev) => (prev ? {...prev, chunks: nextMessages} : prev));
-        setIsDirty(true);
-      }
-
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setIsStreaming(true);
-
-      let accText = '';
-      let accThought = '';
-
-      await streamGeminiPrompt({
-        model: draft.runModel,
-        systemInstruction: draft.systemInstruction,
-        thinkingLevel: draft.thinkingLevel,
-        responseMode:
-          draft.responseMimeType === 'application/json' ? 'json' : 'text',
-        useGoogleSearch: draft.enableSearchAsATool,
-        useUrlContext: draft.enableBrowseAsATool,
-        messages: nextMessages,
-        attachments,
-        signal: controller.signal,
-        onTextDelta: (chunk) => {
-          accText += chunk;
-          setStreamingText(accText);
-        },
-        onThoughtDelta: (chunk) => {
-          accThought += chunk;
-          setStreamingThought(accThought);
-        },
-        onDone: ({sources}) => {
-          setIsStreaming(false);
-          setStreamingText('');
-          setStreamingThought('');
-          abortRef.current = null;
-          const added: AIStudioChunk[] = [];
-          if (accThought.trim()) {
-            added.push({
-              id: `thought_${Date.now()}`,
-              role: 'model',
-              text: accThought,
-              isThought: true,
-            });
-          }
-          if (accText.trim()) {
-            added.push({
-              id: `model_${Date.now() + 1}`,
-              role: 'model',
-              text: accText,
-              sources: sources.length > 0 ? sources : undefined,
-            });
-          }
-          const finalDraft: PromptDraftState = {
-            ...draft,
-            chunks: [...nextMessages, ...added],
-          };
-          setDraft(finalDraft);
-          autoSaveDraftAfterTurn(finalDraft, userText);
-        },
-        onError: (err) => {
-          setIsStreaming(false);
-          setStreamingText('');
-          setStreamingThought('');
-          abortRef.current = null;
-          setRunError(err);
-          if (err.code === 'RATE_LIMIT') {
-            setCooldownSeconds(err.retryAfterSeconds ?? 60);
-          }
-        },
-      });
-    },
-    [draft, isStreaming, cooldownSeconds, autoSaveDraftAfterTurn],
-  );
-
-  const runConfirmed = async () => {
-    if (!confirmState) return;
-    setIsConfirmBusy(true);
-    try {
-      await confirmState.action();
-    } finally {
-      setIsConfirmBusy(false);
-      setConfirmState(null);
-    }
-  };
-
-  const requestSavePrompt = (mode: 'structured' | 'raw') => {
-    if (!draft) return;
-
-    // Offline or no Drive OAuth token: save immediately to local store + Firestore cloud sync!
-    if (!token || !isOnline || selectedFile?.mimeType === 'application/x-studio-cep-note') {
-      const noteId = selectedFile?.id ?? generateNoteId();
-      const existingLocal = offlineNotesRef.current.find((n) => n.id === noteId);
-      const record = draftToCachedNote({
-        id: noteId,
-        draft,
-        colorId: colorMap[noteId] ?? colorMap.__quick_chat__ ?? 'yellow',
-        starred: existingLocal?.starred ?? selectedFile?.starred ?? false,
-        trashed: false,
-        driveFileId: existingLocal?.driveFileId,
-        driveMimeType: existingLocal?.driveMimeType,
-        createdAtMs: existingLocal?.createdAtMs,
-        syncStatus: user ? 'pending_upsert' : 'local_only',
-      });
-      void persistLocalAndCloud(record);
-      return;
-    }
-
-    // If this is a quick unsaved chat with active Drive token, save to Drive + Firestore
-    if (!selectedFile) {
-      const contentObj = buildAIStudioJsonPayload(draft, null);
-      const saveTitle = draft.title.trim() || 'Yeni Sohbet';
-      setConfirmState({
-        title: 'Sohbet Google Drive’a kaydedilsin mi?',
-        description: `Google AI Studio klasörünüzde “${saveTitle}” adlı yeni bir prompt dosyası oluşturulacak ve bulutla eşitlenecek.`,
-        confirmLabel: 'Drive’a Kaydet',
-        tone: 'primary',
-        action: async () => {
-          setIsSaving(true);
-          setPromptError(null);
-          try {
-            let targetFolder = folder;
-            if (!targetFolder) {
-              targetFolder = await createAIStudioFolder(token);
-              setFolder(targetFolder);
-            }
-            const created = await createPromptFileInDrive(
-              token,
-              targetFolder.id,
-              saveTitle,
-              contentObj,
-            );
-            setFiles((prev) => [created, ...prev]);
-            setSelectedFile(created);
-            setOriginalJson(contentObj);
-            saveDriveContentCache(created.id, JSON.stringify(contentObj, null, 2));
-            const record = draftToCachedNote({
-              id: created.id,
-              draft: {...draft, title: created.name},
-              colorId: colorMap.__quick_chat__ ?? 'yellow',
-              starred: false,
-              trashed: false,
-              driveFileId: created.id,
-              driveMimeType: created.mimeType,
-              syncStatus: user ? 'pending_upsert' : 'local_only',
-            });
-            await persistLocalAndCloud(record);
-            setDraft((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    title: created.name,
-                    rawJsonText: JSON.stringify(contentObj, null, 2),
-                  }
-                : prev,
-            );
-          } catch (err) {
-            if (err instanceof DriveAuthError) {
-              handleAuthExpired();
-            }
-            const fallbackRecord = draftToCachedNote({
-              id: generateNoteId(),
-              draft,
-              colorId: colorMap.__quick_chat__ ?? 'yellow',
-              syncStatus: user ? 'pending_upsert' : 'local_only',
-            });
-            await persistLocalAndCloud(fallbackRecord);
-          } finally {
-            setIsSaving(false);
-          }
-        },
-      });
-      return;
-    }
-
-    let payloadStr = '';
-    if (mode === 'raw') {
-      try {
-        const parsedCheck = JSON.parse(draft.rawJsonText);
-        payloadStr = JSON.stringify(parsedCheck, null, 2);
-      } catch {
-        setPromptError('Geçersiz JSON formatı. Lütfen sözdizimini kontrol edin.');
-        return;
-      }
-    } else {
-      const obj = buildAIStudioJsonPayload(draft, originalJson);
-      payloadStr = JSON.stringify(obj, null, 2);
-    }
-
-    setConfirmState({
-      title: 'Prompt Drive’a kaydedilsin mi?',
-      description: `“${selectedFile.name}” dosyasının Google Drive’daki içeriği güncellenecek ve bulutla eşitlenecek.`,
-      confirmLabel: 'Üzerine Yaz ve Kaydet',
-      tone: 'primary',
-      action: async () => {
-        setIsSaving(true);
-        setPromptError(null);
-        try {
-          const updated = await updateFileContent(
-            token,
-            selectedFile.id,
-            payloadStr,
-            selectedFile.mimeType,
-          );
-          saveDriveContentCache(selectedFile.id, payloadStr);
-          const parsed = parseAIStudioPrompt(payloadStr);
-          setOriginalJson(parsed.rawJson);
-          const nextDraft = buildDraftFromParsed(updated.name, parsed);
-          setDraft(nextDraft);
-          setSelectedFile((prev) => (prev ? {...prev, ...updated} : updated));
-          setFiles((prev) =>
-            prev.map((f) => (f.id === updated.id ? {...f, ...updated} : f)),
-          );
-          const record = draftToCachedNote({
-            id: updated.id,
-            draft: nextDraft,
-            colorId: colorMap[updated.id] ?? 'yellow',
-            starred: updated.starred ?? selectedFile.starred ?? false,
-            driveFileId: updated.id,
-            driveMimeType: updated.mimeType,
-            syncStatus: user ? 'pending_upsert' : 'local_only',
-          });
-          await persistLocalAndCloud(record);
-        } catch (err) {
-          if (err instanceof DriveAuthError) {
-            handleAuthExpired();
-          }
-          const fallback = draftToCachedNote({
-            id: selectedFile.id,
-            draft,
-            colorId: colorMap[selectedFile.id] ?? 'yellow',
-            starred: selectedFile.starred ?? false,
-            driveFileId: selectedFile.id,
-            driveMimeType: selectedFile.mimeType,
-            syncStatus: user ? 'pending_upsert' : 'local_only',
-          });
-          await persistLocalAndCloud(fallback);
-        } finally {
-          setIsSaving(false);
-        }
-      },
-    });
-  };
-
-  const requestRenamePrompt = (nextName: string) => {
-    if (!selectedFile || !nextName) return;
-    if (!token || !isOnline || selectedFile.mimeType === 'application/x-studio-cep-note') {
-      const existingLocal = offlineNotesRef.current.find((n) => n.id === selectedFile.id);
-      if (existingLocal) {
-        const updated: CachedStudioNote = {
-          ...existingLocal,
-          title: nextName.slice(0, 160),
-          updatedAtMs: Date.now(),
-          syncStatus: user ? 'pending_upsert' : 'local_only',
-        };
-        setOfflineNotes((prev) => upsertOfflineNote(prev, updated));
-        setSelectedFile((prev) => (prev ? {...prev, name: updated.title} : prev));
-        setDraft((prev) => (prev ? {...prev, title: updated.title} : prev));
-        if (user && isOnline) {
-          void upsertCloudNote(user.uid, {...updated, syncStatus: 'synced'})
-            .then(() => {
-              setOfflineNotes((prev) =>
-                upsertOfflineNote(prev, {...updated, syncStatus: 'synced'}),
-              );
-            })
-            .catch(() => {});
-        }
-        showToast('Başlık güncellendi.');
-      }
-      return;
-    }
-
-    setConfirmState({
-      title: 'Dosya yeniden adlandırılsın mı?',
-      description: `“${selectedFile.name}” dosyasının adı “${nextName}” olarak güncellenecek.`,
-      confirmLabel: 'Yeniden Adlandır',
-      tone: 'primary',
-      action: async () => {
-        setIsSaving(true);
-        try {
-          const updated = await updateFileMetadata(token, selectedFile.id, {
-            name: nextName,
-          });
-          setSelectedFile((prev) => (prev ? {...prev, ...updated} : updated));
-          setFiles((prev) =>
-            prev.map((f) => (f.id === updated.id ? {...f, ...updated} : f)),
-          );
-          setDraft((prev) => (prev ? {...prev, title: updated.name} : prev));
-          showToast('Başlık güncellendi.');
-        } catch (err) {
-          if (err instanceof DriveAuthError) {
-            handleAuthExpired();
-            return;
-          }
-          showToast('Ad güncellenemedi.');
-        } finally {
-          setIsSaving(false);
-        }
-      },
-    });
-  };
-
-  const requestDuplicatePrompt = () => {
-    if (!selectedFile) return;
-    const copyName = `${selectedFile.name} (Kopya)`;
-    if (!token || !isOnline || selectedFile.mimeType === 'application/x-studio-cep-note') {
-      if (!draft) return;
-      const copyRecord = draftToCachedNote({
-        id: generateNoteId(),
-        draft: {...draft, title: copyName},
-        colorId: colorMap[selectedFile.id] ?? 'yellow',
-        syncStatus: user ? 'pending_upsert' : 'local_only',
-      });
-      void persistLocalAndCloud(copyRecord);
-      return;
-    }
-
-    setConfirmState({
-      title: 'Prompt kopyası oluşturulsun mu?',
-      description: `Google Drive’da “${copyName}” adında yeni bir kopya oluşturulacak.`,
-      confirmLabel: 'Kopya Oluştur',
-      tone: 'primary',
-      action: async () => {
-        try {
-          const created = await duplicateFileInDrive(
-            token,
-            selectedFile.id,
-            copyName,
-          );
-          setFiles((prev) => [created, ...prev]);
-          showToast('Kopya Drive’da oluşturuldu.');
-          void openPromptFile(created);
-        } catch (err) {
-          if (err instanceof DriveAuthError) {
-            handleAuthExpired();
-            return;
-          }
-          showToast('Kopyalama başarısız oldu.');
-        }
-      },
-    });
-  };
-
-  const requestDeletePrompt = () => {
-    if (!selectedFile) return;
-    if (!token || !isOnline || selectedFile.mimeType === 'application/x-studio-cep-note') {
-      setConfirmState({
-        title: 'Öğe silinsin mi?',
-        description: `“${selectedFile.name}” kaldırılacak. Çevrimdışıysa bağlantı geldiğinde buluttan da silinir.`,
-        confirmLabel: 'Sil',
-        tone: 'danger',
-        action: async () => {
-          const id = selectedFile.id;
-          const existingLocal = offlineNotesRef.current.find((n) => n.id === id);
-          if (user && isOnline) {
-            await deleteCloudNote(user.uid, id).catch(() => {});
-            setOfflineNotes((prev) => removeOfflineNote(prev, id));
-          } else if (user && existingLocal) {
-            setOfflineNotes((prev) =>
-              upsertOfflineNote(prev, {
-                ...existingLocal,
-                trashed: true,
-                updatedAtMs: Date.now(),
-                syncStatus: 'pending_delete',
-              }),
-            );
-          } else {
-            setOfflineNotes((prev) => removeOfflineNote(prev, id));
-          }
-          setSelectedFile(null);
-          setDraft(makeEmptyQuickDraft());
-          setOriginalJson(null);
-          setIsDirty(false);
-          setMobileTab(editorReturnTab);
-          showToast('Silindi.');
-        },
-      });
-      return;
-    }
-
-    setConfirmState({
-      title: 'Prompt çöp kutusuna taşınsın mı?',
-      description: `“${selectedFile.name}” dosyası Google Drive çöp kutusuna taşınacak (istediğinizde geri alabilirsiniz).`,
-      confirmLabel: 'Çöp Kutusuna Taşı',
-      tone: 'danger',
-      action: async () => {
-        try {
-          await updateFileMetadata(token, selectedFile.id, {trashed: true});
-          setFiles((prev) => prev.filter((f) => f.id !== selectedFile.id));
-          setOfflineNotes((prev) => removeOfflineNote(prev, selectedFile.id));
-          setSelectedFile(null);
-          setDraft(makeEmptyQuickDraft());
-          setOriginalJson(null);
-          setIsDirty(false);
-          setMobileTab(editorReturnTab);
-          showToast('Çöp kutusuna taşındı.');
-        } catch (err) {
-          if (err instanceof DriveAuthError) {
-            handleAuthExpired();
-            return;
-          }
-          showToast('Dosya taşınamadı.');
-        }
-      },
-    });
+    setSelectedProject(null);
+    showToast('Çıkış yapıldı.');
   };
 
   const requestToggleStar = (file: DriveFileItem) => {
     const nextStar = !file.starred;
-    if (!token || !isOnline || file.mimeType === 'application/x-studio-cep-note') {
-      const existingLocal = offlineNotesRef.current.find((n) => n.id === file.id);
-      if (existingLocal) {
-        const updated: CachedStudioNote = {
-          ...existingLocal,
-          starred: nextStar,
-          updatedAtMs: Date.now(),
-          syncStatus: user ? 'pending_upsert' : 'local_only',
-        };
-        setOfflineNotes((prev) => upsertOfflineNote(prev, updated));
-        if (selectedFile?.id === file.id) {
-          setSelectedFile((prev) => (prev ? {...prev, starred: nextStar} : prev));
-        }
-        if (user && isOnline) {
-          void upsertCloudNote(user.uid, {...updated, syncStatus: 'synced'})
-            .then(() => {
-              setOfflineNotes((prev) =>
-                upsertOfflineNote(prev, {...updated, syncStatus: 'synced'}),
-              );
-            })
-            .catch(() => {});
-        }
-      }
+    if (!token || !isOnline) {
+      showToast('Yıldız güncellemek için Google Drive bağlantısı gerekli.');
       return;
     }
 
@@ -1551,11 +687,6 @@ function StudioApp() {
               f.id === updated.id ? {...f, starred: updated.starred} : f,
             ),
           );
-          if (selectedFile?.id === updated.id) {
-            setSelectedFile((prev) =>
-              prev ? {...prev, starred: updated.starred} : prev,
-            );
-          }
         } catch (err) {
           if (err instanceof DriveAuthError) {
             handleAuthExpired();
@@ -1596,114 +727,24 @@ function StudioApp() {
     });
   };
 
-  const handleCreateNewPrompt = (payload: {
-    title: string;
-    model: string;
-    systemInstruction: string;
-    initialPrompt: string;
-  }) => {
-    setNewModalOpen(false);
-    const localDraft: PromptDraftState = {
-      ...makeEmptyQuickDraft(),
-      title: payload.title,
-      model: payload.model,
-      systemInstruction: payload.systemInstruction,
-      chunks: payload.initialPrompt.trim()
-        ? [{id: `user_${Date.now()}`, role: 'user', text: payload.initialPrompt.trim()}]
-        : [],
-    };
-
-    // Offline or no Drive OAuth token: create immediately in local + Firestore cloud sync!
-    if (!token || !isOnline) {
-      const record = draftToCachedNote({
-        id: generateNoteId(),
-        draft: localDraft,
-        colorId: 'yellow',
-        syncStatus: user ? 'pending_upsert' : 'local_only',
-      });
-      setDraft(localDraft);
-      setOriginalJson(null);
-      setMobileTab('editor');
-      void persistLocalAndCloud(record);
-      return;
+  const runConfirmed = async () => {
+    if (!confirmState) return;
+    setIsConfirmBusy(true);
+    try {
+      await confirmState.action();
+    } finally {
+      setIsConfirmBusy(false);
+      setConfirmState(null);
     }
-
-    setConfirmState({
-      title: 'Yeni prompt Drive’a kaydedilsin mi?',
-      description: `Google Drive’daki Google AI Studio klasöründe “${payload.title}” dosyası oluşturulacak ve bulutla eşitlenecek.`,
-      confirmLabel: 'Oluştur',
-      tone: 'primary',
-      action: async () => {
-        setIsCreating(true);
-        try {
-          let targetFolder = folder;
-          if (!targetFolder) {
-            targetFolder = await createAIStudioFolder(token);
-            setFolder(targetFolder);
-          }
-          const contentObj = buildNewAIStudioPromptObject(
-            payload.initialPrompt,
-            payload.systemInstruction,
-            payload.model,
-          );
-          const created = await createPromptFileInDrive(
-            token,
-            targetFolder.id,
-            payload.title,
-            contentObj,
-          );
-          setFiles((prev) => [created, ...prev]);
-          saveDriveContentCache(created.id, JSON.stringify(contentObj, null, 2));
-          const record = draftToCachedNote({
-            id: created.id,
-            draft: {...localDraft, title: created.name},
-            colorId: 'yellow',
-            driveFileId: created.id,
-            driveMimeType: created.mimeType,
-            syncStatus: user ? 'pending_upsert' : 'local_only',
-          });
-          await persistLocalAndCloud(record);
-          await openPromptFile(created);
-        } catch (err) {
-          if (err instanceof DriveAuthError) {
-            handleAuthExpired();
-          }
-          const fallbackRecord = draftToCachedNote({
-            id: generateNoteId(),
-            draft: localDraft,
-            colorId: 'yellow',
-            syncStatus: user ? 'pending_upsert' : 'local_only',
-          });
-          setDraft(localDraft);
-          setMobileTab('editor');
-          await persistLocalAndCloud(fallbackRecord);
-        } finally {
-          setIsCreating(false);
-        }
-      },
-    });
   };
 
-  const pendingSyncCount = getPendingSyncCount(offlineNotes);
-  const combinedFiles: DriveFileItem[] = (() => {
-    const byId = new Map<string, DriveFileItem>();
-    for (const f of files) {
-      byId.set(f.id, f);
-    }
-    for (const n of offlineNotes) {
-      if (n.trashed || n.syncStatus === 'pending_delete') continue;
-      if (!byId.has(n.id) && !(n.driveFileId && byId.has(n.driveFileId))) {
-        byId.set(n.id, cachedNoteToDriveItem(n));
-      }
-    }
-    return Array.from(byId.values()).sort(
-      (a, b) => new Date(b.modifiedTime).getTime() - new Date(a.modifiedTime).getTime(),
-    );
-  })();
+  const pendingSyncCount = customProjects.filter(
+    (p) => p.syncStatus === 'pending_upsert' || p.syncStatus === 'local_only',
+  ).length;
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#FAF9F5] text-slate-900 dark:bg-[#111317] dark:text-[#F3F4F6]">
-      {/* Non-overlapping Top App Bar with full portrait & landscape safe-area insets */}
+      {/* Non-overlapping Top App Bar */}
       <header className="pt-safe pl-safe pr-safe z-30 shrink-0 border-b border-slate-200/80 bg-[#FAF9F5] dark:border-[#222732] dark:bg-[#111317]">
         <div className="flex h-12 items-center justify-between gap-4 px-4">
           <div className="flex shrink-0 items-center gap-2">
@@ -1720,77 +761,68 @@ function StudioApp() {
             </span>
           </div>
 
-        <nav className="hidden items-center gap-6 text-sm font-medium text-slate-500 lg:flex dark:text-slate-400">
-          <button
-            type="button"
-            onClick={() => setMobileTab('prompts')}
-            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
-              mobileTab === 'prompts' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
-            }`}
-          >
-            Uygulamalarım
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileTab('history')}
-            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
-              mobileTab === 'history' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
-            }`}
-          >
-            Geçmiş
-          </button>
-          <button
-            type="button"
-            onClick={handleStartQuickChat}
-            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
-              mobileTab === 'editor' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
-            }`}
-          >
-            Yeni Sohbet
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileTab(mobileTab === 'account' ? 'prompts' : 'account')}
-            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
-              mobileTab === 'account' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
-            }`}
-          >
-            Ayarlar
-          </button>
-        </nav>
+          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-500 lg:flex dark:text-slate-400">
+            <button
+              type="button"
+              onClick={() => setMobileTab('prompts')}
+              className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
+                mobileTab === 'prompts' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
+              }`}
+            >
+              Uygulamalarım
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab('history')}
+              className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
+                mobileTab === 'history' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
+              }`}
+            >
+              Drive
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab('account')}
+              className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
+                mobileTab === 'account' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
+              }`}
+            >
+              Ayarlar
+            </button>
+          </nav>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setMobileTab(mobileTab === 'account' ? 'prompts' : 'account')}
-            aria-label={user ? 'Hesap ve ayarlar' : 'Giriş yap ve ayarlar'}
-            title={user ? user.email || 'Hesap' : 'Giriş yap'}
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/10"
-          >
-            {user?.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt={user.displayName || 'Hesap'}
-                referrerPolicy="no-referrer"
-                className="h-6 w-6 rounded-full border border-black/10 object-cover"
-              />
-            ) : (
-              <UserIcon className="h-4 w-4" />
-            )}
-          </button>
-          <button
-            type="button"
-            aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/10"
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4" />
-            ) : (
-              <Moon className="h-4 w-4" />
-            )}
-          </button>
-        </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMobileTab(mobileTab === 'account' ? 'prompts' : 'account')}
+              aria-label={user ? 'Ayarlar ve hesap' : 'Giriş yap ve ayarlar'}
+              title={user ? user.email || 'Ayarlar' : 'Giriş yap'}
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/10"
+            >
+              {user?.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Hesap'}
+                  referrerPolicy="no-referrer"
+                  className="h-6 w-6 rounded-full border border-black/10 object-cover"
+                />
+              ) : (
+                <UserIcon className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/10"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1807,7 +839,7 @@ function StudioApp() {
         />
       )}
 
-      {/* Main Content Area (safe-area aware for Android 3-button nav bar in landscape/portrait) */}
+      {/* Main Content Area */}
       <main className="pl-safe pr-safe relative flex min-h-0 flex-1 overflow-hidden pb-[calc(60px+env(safe-area-inset-bottom,0px))] lg:pb-0">
         {mobileTab === 'account' ? (
           <div className="studio-scroll flex-1 overflow-y-auto">
@@ -1816,7 +848,7 @@ function StudioApp() {
               folder={folder}
               hasDriveToken={Boolean(token)}
               promptCount={
-                combinedFiles.filter((f) => !isAppletAccessHistoryFile(f)).length +
+                files.filter((f) => !isAppletAccessHistoryFile(f)).length +
                 (user ? Math.max(customProjects.length, driveApplets.length) : 0)
               }
               pendingSyncCount={pendingSyncCount}
@@ -1850,7 +882,7 @@ function StudioApp() {
                 })
               }
               onSignOut={handleSignOut}
-              onCopyDomain={(domain) => handleCopyText(domain)}
+              onCopyDomain={(domain) => void handleCopyText(domain)}
               onClearAuthError={() => {
                 setAuthError(null);
                 setAuthErrorCode(null);
@@ -1862,7 +894,41 @@ function StudioApp() {
               onNotify={showToast}
             />
           </div>
-        ) : mobileTab === 'prompts' ? (
+        ) : mobileTab === 'history' ? (
+          <div className="flex h-full w-full flex-col bg-[#FAF9F5] dark:bg-[#111317]">
+            <HistoryScreen
+              files={files}
+              isSignedIn={Boolean(user)}
+              hasDriveToken={Boolean(token)}
+              hasFolder={Boolean(folder)}
+              folderName={folder?.name ?? null}
+              allDriveMode={allDriveMode}
+              starredOnly={starredOnly}
+              searchQuery={searchQuery}
+              isLoading={isLoadingFiles}
+              error={filesError}
+              authError={authError}
+              authErrorCode={authErrorCode}
+              onSearchChange={setSearchQuery}
+              onToggleStarredOnly={() => setStarredOnly((v) => !v)}
+              onSetAllDriveMode={setAllDriveMode}
+              onRefresh={() => {
+                if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
+                if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
+              }}
+              onConnectGoogle={handleSignIn}
+              onCopyDomain={(domain) => void handleCopyText(domain)}
+              onClearAuthError={() => {
+                setAuthError(null);
+                setAuthErrorCode(null);
+              }}
+              onOpenInAppUrl={handleOpenInAppUrl}
+              onCreateFolder={handleCreateFolder}
+              onSelectFile={handleOpenDriveFile}
+              onToggleFileStar={requestToggleStar}
+            />
+          </div>
+        ) : (
           <div className="flex h-full w-full flex-col bg-[#FAF9F5] dark:bg-[#111317]">
             <PromptListPanel
               isSignedIn={Boolean(user)}
@@ -1871,7 +937,7 @@ function StudioApp() {
               hasDriveToken={Boolean(token)}
               customProjects={customProjects}
               driveApplets={driveApplets}
-              driveFiles={combinedFiles}
+              driveFiles={files}
               starredAppletIds={starredAppletIds}
               starredOnly={starredOnly}
               searchQuery={searchQuery}
@@ -1893,7 +959,7 @@ function StudioApp() {
               }
               onToggleStarredOnly={() => setStarredOnly((v) => !v)}
               onOpenProject={setSelectedProject}
-              onOpenDriveFile={(file) => void openPromptFile(file, 'prompts')}
+              onOpenDriveFile={handleOpenDriveFile}
               onToggleProjectStar={handleToggleProjectStar}
               onToggleAppletStar={handleToggleAppletStar}
               onToggleFileStar={requestToggleStar}
@@ -1902,7 +968,7 @@ function StudioApp() {
                 if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
               }}
               onConnectGoogle={handleSignIn}
-              onCopyDomain={(domain) => handleCopyText(domain)}
+              onCopyDomain={(domain) => void handleCopyText(domain)}
               onClearAuthError={() => {
                 setAuthError(null);
                 setAuthErrorCode(null);
@@ -1915,125 +981,18 @@ function StudioApp() {
               onOpenInAppUrl={handleOpenInAppUrl}
             />
           </div>
-        ) : mobileTab === 'history' ? (
-          <div className="flex h-full w-full flex-col bg-[#FAF9F5] dark:bg-[#111317]">
-            <HistoryScreen
-              files={combinedFiles}
-              localChats={offlineNotes
-                .filter((n) => !n.trashed && n.syncStatus !== 'pending_delete')
-                .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-                .map(cachedNoteToDriveItem)}
-              projectNames={
-                user
-                  ? Array.from(
-                      new Set([
-                        ...driveApplets.map((a) => a.name),
-                        ...customProjects.map((p) => p.name),
-                      ]),
-                    )
-                  : []
-              }
-              isSignedIn={Boolean(user)}
-              hasDriveToken={Boolean(token)}
-              hasFolder={Boolean(folder)}
-              folderName={folder?.name ?? null}
-              allDriveMode={allDriveMode}
-              starredOnly={starredOnly}
-              searchQuery={searchQuery}
-              isLoading={isLoadingFiles}
-              error={filesError}
-              authError={authError}
-              authErrorCode={authErrorCode}
-              onSearchChange={setSearchQuery}
-              onToggleStarredOnly={() => setStarredOnly((v) => !v)}
-              onSetAllDriveMode={setAllDriveMode}
-              onRefresh={() => {
-                if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
-                if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
-              }}
-              onConnectGoogle={handleSignIn}
-              onCopyDomain={(domain) => handleCopyText(domain)}
-              onClearAuthError={() => {
-                setAuthError(null);
-                setAuthErrorCode(null);
-              }}
-              onOpenInAppUrl={handleOpenInAppUrl}
-              onCreateFolder={handleCreateFolder}
-              onSelectChat={(file) => void openPromptFile(file, 'history')}
-              onToggleFileStar={requestToggleStar}
-              onStartNewChat={handleStartQuickChat}
-              onStartProjectChat={(projectName) => {
-                handleOpenGeminiForProject(projectName);
-                setEditorReturnTab('history');
-              }}
-            />
-          </div>
-        ) : (
-          <div className="flex h-full w-full">
-            {/* Dedicated full-screen chat / prompt detail page */}
-            <section className="flex h-full min-w-0 flex-1 flex-col bg-[#FAF9F5] dark:bg-[#111317]">
-              <PromptEditorPanel
-                file={selectedFile}
-                draft={draft}
-                colorTheme={activeColorTheme}
-                isLoading={isLoadingPrompt}
-                isDirty={isDirty}
-                isSaving={isSaving}
-                isStreaming={isStreaming}
-                streamingText={streamingText}
-                streamingThought={streamingThought}
-                runError={runError}
-                cooldownSeconds={cooldownSeconds}
-                error={promptError}
-                onDraftChange={handleDraftChange}
-                onPickColor={handlePickColor}
-                onBackToList={() => setMobileTab(editorReturnTab)}
-                onRunPrompt={handleRunPrompt}
-                onStopStream={handleStopStream}
-                onSave={requestSavePrompt}
-                onRename={requestRenamePrompt}
-                onDuplicate={requestDuplicatePrompt}
-                onDelete={requestDeletePrompt}
-                onCopyNotice={showToast}
-                onCreateNew={() => {
-                  setEditingProject(null);
-                  setProjectInitialValues(null);
-                  setProjectModalOpen(true);
-                }}
-                onStartQuickChat={handleStartQuickChat}
-                onClearRunError={() => setRunError(null)}
-                onOpenInAppUrl={handleOpenInAppUrl}
-              />
-            </section>
-
-            {/* Right Panel (Desktop): Run Settings Inspector */}
-            {draft && (
-              <aside className="studio-scroll hidden h-full w-[300px] shrink-0 overflow-y-auto border-l border-slate-200/80 bg-[#F5F4EE] p-4 lg:block dark:border-[#222732] dark:bg-[#14171D]">
-                <h2 className="mb-4 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                  Model ve Ayarlar
-                </h2>
-                <RunSettingsPanel
-                  file={selectedFile}
-                  draft={draft}
-                  onChange={handleDraftChange}
-                  onOpenInAppUrl={handleOpenInAppUrl}
-                />
-              </aside>
-            )}
-          </div>
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Tab Bar with full safe-area insets */}
+      {/* Mobile Fixed Bottom Tab Bar (3 clean tabs) */}
       <nav
         aria-label="Ana sekmeler"
         className="pb-safe pl-safe pr-safe fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200/80 bg-[#FAF9F5] lg:hidden dark:border-[#222732] dark:bg-[#111317]"
       >
-        <div className="grid h-[60px] grid-cols-4 items-center">
+        <div className="grid h-[60px] grid-cols-3 items-center">
           {[
             {id: 'prompts' as const, label: 'Uygulamalarım', Icon: LayoutGrid},
-            {id: 'history' as const, label: 'Geçmiş', Icon: History},
-            {id: 'editor' as const, label: 'Gemini', Icon: Sparkles},
+            {id: 'history' as const, label: 'Drive', Icon: HardDrive},
             {id: 'account' as const, label: 'Ayarlar', Icon: Settings},
           ].map(({id, label, Icon}) => {
             const active = mobileTab === id;
@@ -2076,13 +1035,6 @@ function StudioApp() {
         </div>
       )}
 
-      <NewPromptModal
-        open={newModalOpen}
-        busy={isCreating}
-        onClose={() => setNewModalOpen(false)}
-        onCreate={handleCreateNewPrompt}
-      />
-
       <ProjectModal
         open={projectModalOpen}
         editing={editingProject}
@@ -2101,21 +1053,6 @@ function StudioApp() {
 
       <ProjectDetailModal
         project={selectedProject}
-        projectChats={
-          selectedProject
-            ? offlineNotes
-                .filter((n) => !n.trashed && n.syncStatus !== 'pending_delete')
-                .filter((n) => {
-                  const needle = selectedProject.name.trim().toLowerCase();
-                  return (
-                    n.title.toLowerCase().includes(needle) ||
-                    n.systemInstruction.toLowerCase().includes(needle)
-                  );
-                })
-                .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-                .map(cachedNoteToDriveItem)
-            : []
-        }
         onClose={() => setSelectedProject(null)}
         onEditCustom={(record) => {
           setSelectedProject(null);
@@ -2127,8 +1064,6 @@ function StudioApp() {
         onToggleStarCustom={handleToggleProjectStar}
         onToggleStarApplet={handleToggleAppletStar}
         onOpenInAppUrl={handleOpenInAppUrl}
-        onOpenGeminiForProject={handleOpenGeminiForProject}
-        onOpenProjectChat={(file) => void openPromptFile(file, 'prompts')}
       />
 
       <InAppViewerModal
@@ -2137,8 +1072,7 @@ function StudioApp() {
         onGoToDrive={() => {
           setMobileTab('history');
         }}
-        onStartGemini={handleStartQuickChat}
-        onCopyUrl={(url) => handleCopyText(url, 'Bağlantı panoya kopyalandı.')}
+        onCopyUrl={(url) => void handleCopyText(url, 'Bağlantı panoya kopyalandı.')}
       />
 
       <ConfirmDialog

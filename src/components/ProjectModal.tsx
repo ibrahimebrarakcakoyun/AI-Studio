@@ -165,7 +165,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               {(
                 [
                   {id: 'app', label: 'AI Studio Uygulaması'},
-                  {id: 'prompt', label: 'Prompt / Sohbet'},
+                  {id: 'prompt', label: 'Prompt'},
                 ] as const
               ).map((opt) => (
                 <button

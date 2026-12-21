@@ -5,7 +5,6 @@ import {
   HardDrive,
   RotateCw,
   ShieldAlert,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -17,7 +16,6 @@ interface InAppViewerModalProps {
   target: InAppViewerTarget | null;
   onClose: () => void;
   onGoToDrive: () => void;
-  onStartGemini: () => void;
   onCopyUrl: (url: string) => void;
 }
 
@@ -33,7 +31,6 @@ export const InAppViewerModal: React.FC<InAppViewerModalProps> = ({
   target,
   onClose,
   onGoToDrive,
-  onStartGemini,
   onCopyUrl,
 }) => {
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -106,8 +103,7 @@ export const InAppViewerModal: React.FC<InAppViewerModalProps> = ({
             <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               Google güvenlik politikası gereği <strong>{hostLabel}</strong> sayfasını
               web tarayıcı içindeki iframe’lerde engeller. Android APK sürümünde bu
-              bağlantı doğrudan uygulama içi pencerede açılır; burada ise tüm
-              işlemleri uygulama içinde sürdürebilirsiniz.
+              bağlantı doğrudan uygulama içi pencerede açılır.
             </p>
 
             <div className="mt-6 w-full space-y-2.5">
@@ -115,24 +111,12 @@ export const InAppViewerModal: React.FC<InAppViewerModalProps> = ({
                 type="button"
                 onClick={() => {
                   onClose();
-                  onStartGemini();
+                  onGoToDrive();
                 }}
                 className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
               >
-                <Sparkles className="h-4 w-4" />
-                <span>Uygulama İçi Gemini’ye Geç</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onGoToDrive();
-                }}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:border-[#2A303C] dark:bg-[#171B24] dark:text-slate-100"
-              >
                 <HardDrive className="h-4 w-4" />
-                <span>Google Drive Sekmesine Git</span>
+                <span>Drive Sekmesine Git</span>
               </button>
 
               <button

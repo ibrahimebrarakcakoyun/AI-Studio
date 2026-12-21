@@ -243,39 +243,77 @@ jobs:
 
       - name: Uygulama simgesini Android mipmap klasörlerine uygula
         run: |
-          if [ -f public/pwa-512x512.png ] && [ -d android/app/src/main/res ]; then
-            if command -v convert >/dev/null 2>&1; then
-              echo "Android uygulama simgeleri güncelleniyor..."
-              FG_SRC="public/pwa-maskable-512x512.png"
-              [ ! -f "$FG_SRC" ] && FG_SRC="public/pwa-512x512.png"
-
-              update_density() {
-                local density="$1"
-                local launcher_px="$2"
-                local fg_px="$3"
-                local dir="android/app/src/main/res/mipmap-${density}"
-                mkdir -p "$dir"
-                convert public/pwa-512x512.png -resize "${launcher_px}x${launcher_px}" -strip "$dir/ic_launcher.png"
-                convert "$FG_SRC" -resize "${fg_px}x${fg_px}" -strip "$dir/ic_launcher_foreground.png"
-                convert public/pwa-512x512.png -resize "${launcher_px}x${launcher_px}" \
-                  \( +clone -alpha extract -draw "fill black polygon 0,0 0,${launcher_px} ${launcher_px},${launcher_px} ${launcher_px},0 fill white circle $((launcher_px/2)),$((launcher_px/2)) $((launcher_px/2)),0" \) \
-                  -alpha off -compose CopyOpacity -composite -strip "$dir/ic_launcher_round.png"
-              }
-
-              update_density mdpi 48 108
-              update_density hdpi 72 162
-              update_density xhdpi 96 216
-              update_density xxhdpi 144 324
-              update_density xxxhdpi 192 432
-
-              if [ -f android/app/src/main/res/values/ic_launcher_background.xml ]; then
-                sed -i 's|<color name="ic_launcher_background">.*</color>|<color name="ic_launcher_background">#071224</color>|g' android/app/src/main/res/values/ic_launcher_background.xml
-              fi
-              echo "Android uygulama simgeleri başarıyla uygulandı."
-            else
-              echo "ImageMagick bulunamadı, varsayılan simgeler kullanılacak."
-            fi
+          if [ ! -f public/pwa-512x512.png ] || [ ! -d android/app/src/main/res ]; then
+            echo "HATA: public/pwa-512x512.png veya android/app/src/main/res bulunamadı."
+            exit 1
           fi
+
+          if ! command -v convert >/dev/null 2>&1; then
+            echo "ImageMagick bulunamadı, kuruluyor..."
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq imagemagick
+          fi
+
+          if ! command -v convert >/dev/null 2>&1; then
+            echo "HATA: ImageMagick (convert) kurulamadı."
+            exit 1
+          fi
+
+          echo "Android uygulama simgeleri Studio Cep logosuyla güncelleniyor..."
+          RES_DIR="android/app/src/main/res"
+          ICON_SRC="public/pwa-512x512.png"
+
+          # Capacitor'ın varsayılan mavi X vektör ikonlarını kaldır
+          rm -f "$RES_DIR/drawable/ic_launcher_background.xml" \
+                "$RES_DIR/drawable/ic_launcher_foreground.xml" \
+                "$RES_DIR/drawable-v24/ic_launcher_background.xml" \
+                "$RES_DIR/drawable-v24/ic_launcher_foreground.xml"
+
+          # Uyarlanabilir ikon arka plan rengini logo kenar rengiyle (#071224) eşitle
+          mkdir -p "$RES_DIR/values" "$RES_DIR/mipmap-anydpi-v26"
+          cat > "$RES_DIR/values/ic_launcher_background.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#071224</color>
+          </resources>
+          XML
+
+          # Adaptive icon XML dosyalarını doğrudan mipmap/ic_launcher_foreground kaynağına bağla
+          cat > "$RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          XML
+
+          cat > "$RES_DIR/mipmap-anydpi-v26/ic_launcher_round.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          XML
+
+          update_density() {
+            local density="$1"
+            local launcher_px="$2"
+            local fg_px="$3"
+            local dir="$RES_DIR/mipmap-${density}"
+            mkdir -p "$dir"
+            convert "$ICON_SRC" -resize "${launcher_px}x${launcher_px}" -strip "$dir/ic_launcher.png"
+            convert "$ICON_SRC" -resize "${fg_px}x${fg_px}" -strip "$dir/ic_launcher_foreground.png"
+            convert "$ICON_SRC" -resize "${launcher_px}x${launcher_px}" \
+              \( +clone -alpha extract -draw "fill black polygon 0,0 0,${launcher_px} ${launcher_px},${launcher_px} ${launcher_px},0 fill white circle $((launcher_px/2)),$((launcher_px/2)) $((launcher_px/2)),0" \) \
+              -alpha off -compose CopyOpacity -composite -strip "$dir/ic_launcher_round.png"
+          }
+
+          update_density mdpi 48 108
+          update_density hdpi 72 162
+          update_density xhdpi 96 216
+          update_density xxhdpi 144 324
+          update_density xxxhdpi 192 432
+          echo "Android uygulama simgeleri (5 yoğunluk + adaptive XML) başarıyla uygulandı."
 
       - name: Bildirim ve navigasyon çubuğu (RenkNot tarzı) ayarlarını uygula
         run: |
@@ -350,6 +388,7 @@ jobs:
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
+          import android.provider.Settings;
           import android.text.TextUtils;
           import android.util.TypedValue;
           import android.view.Gravity;
@@ -365,14 +404,27 @@ jobs:
           import android.widget.Button;
           import android.widget.LinearLayout;
           import android.widget.TextView;
+          import androidx.core.content.FileProvider;
           import androidx.core.view.WindowCompat;
           import androidx.core.view.WindowInsetsControllerCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.io.BufferedInputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import org.json.JSONObject;
 
           public class MainActivity extends BridgeActivity {
               private boolean lastIsDark = true;
               private String lastBarColor = "#111317";
               private Dialog activeBrowserDialog = null;
+              private final AtomicBoolean isApkDownloading = new AtomicBoolean(false);
+              private final AtomicBoolean cancelApkFlag = new AtomicBoolean(false);
+              private volatile File pendingApkFile = null;
+              private volatile boolean waitingForInstallPermission = false;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
@@ -396,15 +448,249 @@ jobs:
               public void onResume() {
                   super.onResume();
                   applySystemBars(lastIsDark, lastBarColor);
+
+                  if (waitingForInstallPermission && pendingApkFile != null && pendingApkFile.exists()) {
+                      if (canRequestPackageInstallsSafe()) {
+                          waitingForInstallPermission = false;
+                          launchApkInstaller(pendingApkFile);
+                      } else {
+                          emitApkUpdateEvent("permission_required", 100, pendingApkFile.length(), pendingApkFile.length(), "Kurulum izni bekleniyor.");
+                      }
+                  }
               }
 
               @Override
               public void onDestroy() {
+                  cancelApkFlag.set(true);
                   if (activeBrowserDialog != null && activeBrowserDialog.isShowing()) {
                       activeBrowserDialog.dismiss();
                       activeBrowserDialog = null;
                   }
                   super.onDestroy();
+              }
+
+              private boolean isSafeGitHubUrl(String raw) {
+                  if (raw == null || raw.isEmpty()) return false;
+                  try {
+                      Uri uri = Uri.parse(raw);
+                      String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                      if (!"https".equals(scheme)) return false;
+                      String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+                      return host.equals("github.com")
+                          || host.equals("api.github.com")
+                          || host.endsWith(".githubusercontent.com");
+                  } catch (Exception e) {
+                      return false;
+                  }
+              }
+
+              private boolean canRequestPackageInstallsSafe() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      return getPackageManager().canRequestPackageInstalls();
+                  }
+                  return true;
+              }
+
+              private void emitApkUpdateEvent(String phase, int progress, long downloaded, long total, String message) {
+                  WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                  if (webView == null) return;
+                  try {
+                      JSONObject obj = new JSONObject();
+                      obj.put("phase", phase);
+                      obj.put("progress", progress);
+                      obj.put("downloadedBytes", downloaded);
+                      obj.put("totalBytes", total);
+                      if (message != null && !message.isEmpty()) {
+                          obj.put("message", message);
+                      }
+                      final String script = "window.dispatchEvent(new CustomEvent('studiocep:apk-update',{detail:" + obj.toString() + "}));";
+                      runOnUiThread(() -> {
+                          try {
+                              webView.evaluateJavascript(script, null);
+                          } catch (Exception ignored) {
+                          }
+                      });
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              private boolean openUnknownSourcesSettings() {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+                  try {
+                      waitingForInstallPermission = true;
+                      Intent intent = new Intent(
+                          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                          Uri.parse("package:" + getPackageName())
+                      );
+                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(intent);
+                      return true;
+                  } catch (Exception e) {
+                      waitingForInstallPermission = false;
+                      return false;
+                  }
+              }
+
+              private boolean launchApkInstaller(File apkFile) {
+                  if (apkFile == null || !apkFile.exists() || apkFile.length() <= 0) {
+                      emitApkUpdateEvent("error", 0, 0, 0, "İndirilen APK dosyası bulunamadı.");
+                      return false;
+                  }
+                  if (!canRequestPackageInstallsSafe()) {
+                      pendingApkFile = apkFile;
+                      emitApkUpdateEvent("permission_required", 100, apkFile.length(), apkFile.length(), "Kurulum izni gerekli.");
+                      openUnknownSourcesSettings();
+                      return true;
+                  }
+                  try {
+                      Uri apkUri = FileProvider.getUriForFile(
+                          this,
+                          getPackageName() + ".fileprovider",
+                          apkFile
+                      );
+                      Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                      installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                      installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      startActivity(installIntent);
+                      emitApkUpdateEvent("ready_to_install", 100, apkFile.length(), apkFile.length(), "Kurulum ekranı açıldı.");
+                      return true;
+                  } catch (Exception e) {
+                      emitApkUpdateEvent("error", 100, apkFile.length(), apkFile.length(), "Kurulum ekranı açılamadı.");
+                      return false;
+                  }
+              }
+
+              private void startApkDownloadWorker(String rawUrl, String requestedName) {
+                  if (!isSafeGitHubUrl(rawUrl)) {
+                      emitApkUpdateEvent("error", 0, 0, 0, "Geçersiz güncelleme adresi.");
+                      return;
+                  }
+                  if (!isApkDownloading.compareAndSet(false, true)) {
+                      return;
+                  }
+                  cancelApkFlag.set(false);
+
+                  String cleanName = (requestedName != null ? requestedName : "StudioCep.apk")
+                      .replaceAll("[^a-zA-Z0-9._-]", "_");
+                  if (!cleanName.toLowerCase().endsWith(".apk")) {
+                      cleanName = cleanName + ".apk";
+                  }
+                  final String finalFileName = cleanName;
+
+                  emitApkUpdateEvent("downloading", 0, 0, 0, "İndirme başlatılıyor…");
+
+                  new Thread(() -> {
+                      HttpURLConnection conn = null;
+                      InputStream in = null;
+                      FileOutputStream out = null;
+                      File partFile = null;
+                      try {
+                          File updatesDir = new File(getCacheDir(), "updates");
+                          if (!updatesDir.exists()) {
+                              updatesDir.mkdirs();
+                          }
+                          File[] oldFiles = updatesDir.listFiles();
+                          if (oldFiles != null) {
+                              for (File f : oldFiles) {
+                                  if (f.isFile()) {
+                                      f.delete();
+                                  }
+                              }
+                          }
+
+                          String currentUrl = rawUrl;
+                          int code = -1;
+                          for (int hop = 0; hop < 8; hop++) {
+                              if (!isSafeGitHubUrl(currentUrl)) {
+                                  throw new SecurityException("Güvenilmeyen yönlendirme adresi.");
+                              }
+                              conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                              conn.setInstanceFollowRedirects(false);
+                              conn.setConnectTimeout(15000);
+                              conn.setReadTimeout(30000);
+                              conn.setRequestProperty("Accept", "application/octet-stream");
+                              conn.setRequestProperty("User-Agent", "StudioCep-Android-Updater");
+                              conn.connect();
+                              code = conn.getResponseCode();
+                              if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                  String loc = conn.getHeaderField("Location");
+                                  conn.disconnect();
+                                  conn = null;
+                                  if (loc == null || loc.isEmpty()) {
+                                      throw new IllegalStateException("Eksik yönlendirme adresi.");
+                                  }
+                                  currentUrl = new URL(new URL(currentUrl), loc).toString();
+                                  continue;
+                              }
+                              break;
+                          }
+
+                          if (conn == null || code < 200 || code >= 300) {
+                              throw new IllegalStateException("Sunucu hatası (" + code + ").");
+                          }
+
+                          long totalBytes = conn.getContentLengthLong();
+                          File finalFile = new File(updatesDir, finalFileName);
+                          partFile = new File(updatesDir, finalFileName + ".part");
+
+                          in = new BufferedInputStream(conn.getInputStream());
+                          out = new FileOutputStream(partFile);
+                          byte[] buffer = new byte[16384];
+                          long downloaded = 0;
+                          int lastPct = -1;
+                          long lastEmit = 0;
+                          int read;
+                          while ((read = in.read(buffer)) != -1) {
+                              if (cancelApkFlag.get()) {
+                                  out.close();
+                                  out = null;
+                                  partFile.delete();
+                                  emitApkUpdateEvent("idle", 0, 0, 0, "");
+                                  return;
+                              }
+                              out.write(buffer, 0, read);
+                              downloaded += read;
+                              long now = System.currentTimeMillis();
+                              int pct = totalBytes > 0 ? (int) Math.min(100, (downloaded * 100L) / totalBytes) : 0;
+                              if (pct != lastPct || now - lastEmit >= 180) {
+                                  lastPct = pct;
+                                  lastEmit = now;
+                                  emitApkUpdateEvent("downloading", pct, downloaded, Math.max(0, totalBytes), "");
+                              }
+                          }
+                          out.flush();
+                          out.close();
+                          out = null;
+                          in.close();
+                          in = null;
+                          conn.disconnect();
+                          conn = null;
+
+                          if (finalFile.exists()) {
+                              finalFile.delete();
+                          }
+                          if (!partFile.renameTo(finalFile) || finalFile.length() <= 0) {
+                              throw new IllegalStateException("APK dosyası kaydedilemedi.");
+                          }
+
+                          pendingApkFile = finalFile;
+                          isApkDownloading.set(false);
+                          runOnUiThread(() -> launchApkInstaller(finalFile));
+                          return;
+                      } catch (Exception e) {
+                          if (partFile != null && partFile.exists()) {
+                              partFile.delete();
+                          }
+                          if (!cancelApkFlag.get()) {
+                              emitApkUpdateEvent("error", 0, 0, 0, "APK indirilemedi. Bağlantınızı kontrol edip tekrar deneyin.");
+                          }
+                      } finally {
+                          try { if (out != null) out.close(); } catch (Exception ignored) {}
+                          try { if (in != null) in.close(); } catch (Exception ignored) {}
+                          if (conn != null) conn.disconnect();
+                          isApkDownloading.set(false);
+                      }
+                  }, "studio-cep-apk-updater").start();
               }
 
               private void applySystemBars(boolean isDark, String hexColor) {
@@ -689,16 +975,95 @@ jobs:
                       openInAppWebViewDialog(url, title, isDark);
                       return true;
                   }
+
+                  @JavascriptInterface
+                  public boolean downloadAndInstallApk(String url, String fileName) {
+                      if (!isSafeGitHubUrl(url)) return false;
+                      startApkDownloadWorker(url, fileName);
+                      return true;
+                  }
+
+                  @JavascriptInterface
+                  public void cancelApkDownload() {
+                      cancelApkFlag.set(true);
+                  }
+
+                  @JavascriptInterface
+                  public boolean canInstallApk() {
+                      return canRequestPackageInstallsSafe();
+                  }
+
+                  @JavascriptInterface
+                  public boolean openInstallPermissionSettings() {
+                      return openUnknownSourcesSettings();
+                  }
+
+                  @JavascriptInterface
+                  public boolean installDownloadedApk() {
+                      if (pendingApkFile == null || !pendingApkFile.exists()) return false;
+                      runOnUiThread(() -> launchApkInstaller(pendingApkFile));
+                      return true;
+                  }
               }
           }
           JAVA
-            echo "MainActivity.java bildirim/navigasyon çubuğu ve uygulama içi tarayıcı güncellendi: $MAIN_ACT"
+            echo "MainActivity.java bildirim/navigasyon çubuğu, uygulama içi tarayıcı ve doğrudan APK güncelleyici eklendi: $MAIN_ACT"
           fi
 
-          # Ensure AndroidManifest keeps keyboard resize behavior and handles rotation cleanly
+          # Ensure FileProvider cache path exists for direct in-app APK installation
+          mkdir -p android/app/src/main/res/xml
+          FILE_PATHS="android/app/src/main/res/xml/file_paths.xml"
+          if [ -f "$FILE_PATHS" ]; then
+            node <<'EOF'
+          const fs = require('fs');
+          const p = 'android/app/src/main/res/xml/file_paths.xml';
+          let xml = fs.readFileSync(p, 'utf8');
+          if (!xml.includes('path="updates/"')) {
+            xml = xml.replace('</paths>', '    <cache-path name="apk_updates" path="updates/" />\n</paths>');
+            fs.writeFileSync(p, xml, 'utf8');
+          }
+          EOF
+          else
+            cat > "$FILE_PATHS" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <external-path name="my_images" path="." />
+              <cache-path name="my_cache_images" path="." />
+              <cache-path name="apk_updates" path="updates/" />
+          </paths>
+          XML
+          fi
+
+          # Ensure AndroidManifest has REQUEST_INSTALL_PACKAGES, FileProvider, and keyboard resize behavior
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q 'windowSoftInputMode' "$MANIFEST"; then
-            sed -i 's/android:launchMode="singleTask"/android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/g' "$MANIFEST"
+          if [ -f "$MANIFEST" ]; then
+            node <<'EOF'
+          const fs = require('fs');
+          const p = 'android/app/src/main/AndroidManifest.xml';
+          let xml = fs.readFileSync(p, 'utf8');
+          if (!xml.includes('windowSoftInputMode')) {
+            xml = xml.replace('android:launchMode="singleTask"', 'android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"');
+          }
+          if (!xml.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
+            xml = xml.replace('</manifest>', '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>');
+          }
+          if (!xml.includes('androidx.core.content.FileProvider')) {
+            const provider = [
+              '        <provider',
+              '            android:name="androidx.core.content.FileProvider"',
+              '            android:authorities="${applicationId}.fileprovider"',
+              '            android:exported="false"',
+              '            android:grantUriPermissions="true">',
+              '            <meta-data',
+              '                android:name="android.support.FILE_PROVIDER_PATHS"',
+              '                android:resource="@xml/file_paths" />',
+              '        </provider>',
+            ].join('\n');
+            xml = xml.replace('</application>', `${provider}\n    </application>`);
+          }
+          fs.writeFileSync(p, xml, 'utf8');
+          console.log('AndroidManifest.xml doğrudan APK kurulum izinleriyle güncellendi.');
+          EOF
           fi
 
       - name: Web çıktısını Android projesine eşitle

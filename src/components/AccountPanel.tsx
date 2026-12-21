@@ -10,7 +10,7 @@ import {
   Sun,
 } from 'lucide-react';
 import {DriveFileItem, ThemeMode} from '../types/studio';
-import {UpdateCheckResult} from '../lib/appUpdater';
+import {ApkDownloadState, UpdateCheckResult} from '../lib/appUpdater';
 import {PWAInstallButton} from './PWAInstallButton';
 import {UpdateCard} from './UpdateCard';
 import {WebPwaUpdateCard} from './WebPwaUpdateCard';
@@ -31,10 +31,15 @@ interface AccountPanelProps {
   isSigningIn: boolean;
   theme: ThemeMode;
   updateInfo: UpdateCheckResult;
+  apkDownload: ApkDownloadState;
   onSignIn: () => void;
   onReconnectDrive: () => void;
   onSyncNow: () => void;
   onCheckUpdate: () => void;
+  onStartUpdate: () => void;
+  onCancelUpdate: () => void;
+  onInstallReady: () => void;
+  onOpenPermissionSettings: () => void;
   onToggleTheme: () => void;
   onSignOut: () => void;
   onCopyDomain: (domain: string) => void;
@@ -67,10 +72,15 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
   isSigningIn,
   theme,
   updateInfo,
+  apkDownload,
   onSignIn,
   onReconnectDrive,
   onSyncNow,
   onCheckUpdate,
+  onStartUpdate,
+  onCancelUpdate,
+  onInstallReady,
+  onOpenPermissionSettings,
   onToggleTheme,
   onSignOut,
   onCopyDomain,
@@ -264,7 +274,12 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
 
       <UpdateCard
         update={updateInfo}
+        apkDownload={apkDownload}
         onCheckNow={onCheckUpdate}
+        onStartUpdate={onStartUpdate}
+        onCancelUpdate={onCancelUpdate}
+        onInstallReady={onInstallReady}
+        onOpenPermissionSettings={onOpenPermissionSettings}
         onOpenInAppUrl={onOpenInAppUrl}
       />
 

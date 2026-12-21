@@ -1,13 +1,17 @@
 import React from 'react';
 import {
+  ChevronRight,
   ExternalLink,
+  GitBranch,
   Globe,
+  MessageSquare,
   Pencil,
   Sparkles,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
+import {DriveFileItem} from '../types/studio';
 import {
   AI_STUDIO_APPS_URL,
   StudioProjectRecord,
@@ -23,6 +27,7 @@ export interface UnifiedProjectView {
   updatedAt: string;
   aiStudioUrl?: string;
   liveUrl?: string;
+  githubUrl?: string;
   starred?: boolean;
   customRecord?: StudioProjectRecord;
   driveAppletId?: string;
@@ -30,6 +35,7 @@ export interface UnifiedProjectView {
 
 interface ProjectDetailModalProps {
   project: UnifiedProjectView | null;
+  projectChats: DriveFileItem[];
   onClose: () => void;
   onEditCustom: (record: StudioProjectRecord) => void;
   onDeleteCustom: (record: StudioProjectRecord) => void;
@@ -37,10 +43,12 @@ interface ProjectDetailModalProps {
   onToggleStarApplet?: (appletId: string) => void;
   onOpenInAppUrl: (url: string, title: string) => void;
   onOpenGeminiForProject: (projectName: string) => void;
+  onOpenProjectChat: (file: DriveFileItem) => void;
 }
 
 export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   project,
+  projectChats,
   onClose,
   onEditCustom,
   onDeleteCustom,
@@ -48,6 +56,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   onToggleStarApplet,
   onOpenInAppUrl,
   onOpenGeminiForProject,
+  onOpenProjectChat,
 }) => {
   if (!project) return null;
 
@@ -55,6 +64,9 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     ? project.aiStudioUrl!
     : AI_STUDIO_APPS_URL;
   const safeLiveUrl = isSafeHttpUrl(project.liveUrl) ? project.liveUrl! : undefined;
+  const safeGithubUrl = isSafeHttpUrl(project.githubUrl || project.customRecord?.githubUrl)
+    ? (project.githubUrl || project.customRecord?.githubUrl)!
+    : undefined;
   const isStarred = project.customRecord
     ? project.customRecord.starred
     : Boolean(project.starred);
@@ -103,8 +115,53 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
           </p>
         )}
 
+        {/* Saved chat history for this project */}
+        <div className="mt-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Proje Sohbet Geçmişi ({projectChats.length})
+            </h3>
+          </div>
+          {projectChats.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3.5 py-3 text-xs text-slate-500 dark:border-[#262C38] dark:bg-[#101319] dark:text-slate-400">
+              Bu proje için henüz kayıtlı sohbet yok. Aşağıdan yeni sohbet başlatabilirsiniz.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {projectChats.slice(0, 6).map((chat) => (
+                <li key={chat.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenProjectChat(chat);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-2.5 text-left transition-colors hover:border-indigo-400/60 dark:border-[#262C38] dark:bg-[#1A1F2B] dark:hover:border-indigo-400/50"
+                  >
+                    <MessageSquare className="h-4 w-4 shrink-0 text-indigo-500 dark:text-sky-400" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                        {chat.name}
+                      </p>
+                      {chat.description && (
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {chat.description}
+                        </p>
+                      )}
+                    </div>
+                    <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">
+                      {formatRelativeDate(chat.modifiedTime)}
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         {/* Primary in-app actions (never leaves Studio Cep) */}
-        <div className="mt-5 space-y-2.5">
+        <div className="mt-4 space-y-2.5">
           <button
             type="button"
             onClick={() => onOpenGeminiForProject(project.name)}
@@ -112,7 +169,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
           >
             <span className="flex items-center gap-2.5">
               <Sparkles className="h-4.5 w-4.5 shrink-0" />
-              <span>Uygulama İçi Gemini Sohbeti</span>
+              <span>Yeni Proje Sohbeti Başlat</span>
             </span>
           </button>
 
@@ -142,11 +199,28 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
             className="flex min-h-[46px] w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-900 transition-colors hover:bg-slate-100 dark:border-[#2C323E] dark:bg-[#1B2029] dark:text-white dark:hover:bg-[#232935]"
           >
             <span className="flex items-center gap-2.5">
-              <Sparkles className="h-4 w-4 shrink-0 text-indigo-500 dark:text-sky-400" />
-              <span>Google AI Studio Sayfasını Aç</span>
+              <GitBranch className="h-4 w-4 shrink-0 text-indigo-500 dark:text-sky-400" />
+              <span>AI Studio’da Aç / GitHub’a Gönder</span>
             </span>
             <ExternalLink className="h-4 w-4 shrink-0 text-slate-400" />
           </button>
+
+          {safeGithubUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenInAppUrl(safeGithubUrl, `${project.name} — GitHub`);
+              }}
+              className="flex min-h-[46px] w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-900 transition-colors hover:bg-slate-100 dark:border-[#2C323E] dark:bg-[#1B2029] dark:text-white dark:hover:bg-[#232935]"
+            >
+              <span className="flex items-center gap-2.5">
+                <GitBranch className="h-4 w-4 shrink-0 text-emerald-500" />
+                <span>GitHub Deposunu Aç</span>
+              </span>
+              <ExternalLink className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
+          )}
         </div>
 
         {/* Management actions */}

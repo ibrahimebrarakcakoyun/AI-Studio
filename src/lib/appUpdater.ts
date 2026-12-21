@@ -204,3 +204,139 @@ export async function checkForAppUpdate(
     };
   }
 }
+
+export type ApkDownloadPhase =
+  | 'idle'
+  | 'downloading'
+  | 'permission_required'
+  | 'installing'
+  | 'ready_to_install'
+  | 'error';
+
+export interface ApkDownloadState {
+  phase: ApkDownloadPhase;
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  message?: string;
+}
+
+export const INITIAL_APK_DOWNLOAD_STATE: ApkDownloadState = {
+  phase: 'idle',
+  progress: 0,
+  downloadedBytes: 0,
+  totalBytes: 0,
+};
+
+interface NativeApkUpdateBridge {
+  downloadAndInstallApk?: (url: string, fileName: string) => boolean;
+  cancelApkDownload?: () => void;
+  canInstallApk?: () => boolean;
+  openInstallPermissionSettings?: () => boolean;
+  installDownloadedApk?: () => boolean;
+}
+
+function getNativeApkBridge(): NativeApkUpdateBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as {StudioCepSystemUI?: NativeApkUpdateBridge})
+    .StudioCepSystemUI;
+}
+
+export function hasNativeApkInstaller(): boolean {
+  const bridge = getNativeApkBridge();
+  return typeof bridge?.downloadAndInstallApk === 'function';
+}
+
+export function isDirectApkUrl(raw?: string): boolean {
+  if (!raw || !isSafeGitHubUrl(raw)) return false;
+  try {
+    const pathname = new URL(raw).pathname.toLowerCase();
+    return pathname.endsWith('.apk');
+  } catch {
+    return false;
+  }
+}
+
+export function startInAppApkUpdate(
+  url: string,
+  apkName?: string,
+): 'native' | 'web_download' | 'invalid' {
+  if (!isSafeGitHubUrl(url)) return 'invalid';
+  const safeName = (apkName || 'StudioCep.apk').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const finalName = safeName.toLowerCase().endsWith('.apk')
+    ? safeName
+    : `${safeName}.apk`;
+
+  const bridge = getNativeApkBridge();
+  if (typeof bridge?.downloadAndInstallApk === 'function') {
+    try {
+      const ok = bridge.downloadAndInstallApk(url, finalName);
+      if (ok) return 'native';
+    } catch {
+      // fall through to direct anchor download
+    }
+  }
+
+  // Web/PWA fallback: trigger direct download without opening a separate page/tab
+  if (typeof document !== 'undefined') {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = finalName;
+    anchor.rel = 'noopener noreferrer';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    window.setTimeout(() => anchor.remove(), 1000);
+    return 'web_download';
+  }
+  return 'invalid';
+}
+
+export function cancelInAppApkDownload(): void {
+  try {
+    getNativeApkBridge()?.cancelApkDownload?.();
+  } catch {
+    // ignore outside native Android shell
+  }
+}
+
+export function installReadyApk(): boolean {
+  try {
+    return Boolean(getNativeApkBridge()?.installDownloadedApk?.());
+  } catch {
+    return false;
+  }
+}
+
+export function openInstallPermissionSettings(): boolean {
+  try {
+    return Boolean(getNativeApkBridge()?.openInstallPermissionSettings?.());
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeApkUpdateEvents(
+  listener: (state: ApkDownloadState) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<Partial<ApkDownloadState>>).detail;
+    if (!detail || typeof detail.phase !== 'string') return;
+    const progressRaw = Number(detail.progress ?? 0);
+    const downloadedRaw = Number(detail.downloadedBytes ?? 0);
+    const totalRaw = Number(detail.totalBytes ?? 0);
+    listener({
+      phase: detail.phase as ApkDownloadPhase,
+      progress: Number.isFinite(progressRaw)
+        ? Math.max(0, Math.min(100, Math.round(progressRaw)))
+        : 0,
+      downloadedBytes: Number.isFinite(downloadedRaw) ? Math.max(0, downloadedRaw) : 0,
+      totalBytes: Number.isFinite(totalRaw) ? Math.max(0, totalRaw) : 0,
+      message: typeof detail.message === 'string' ? detail.message : undefined,
+    });
+  };
+  window.addEventListener('studiocep:apk-update', handler);
+  return () => window.removeEventListener('studiocep:apk-update', handler);
+}
+

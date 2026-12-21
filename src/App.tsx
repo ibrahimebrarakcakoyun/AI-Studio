@@ -97,7 +97,18 @@ import {
 } from './components/ProjectDetailModal';
 import {ConfirmDialog} from './components/ConfirmDialog';
 import {UpdateBanner} from './components/UpdateBanner';
-import {UpdateCheckResult, checkForAppUpdate} from './lib/appUpdater';
+import {
+  ApkDownloadState,
+  INITIAL_APK_DOWNLOAD_STATE,
+  RELEASES_PAGE_URL,
+  UpdateCheckResult,
+  cancelInAppApkDownload,
+  checkForAppUpdate,
+  installReadyApk,
+  openInstallPermissionSettings,
+  startInAppApkUpdate,
+  subscribeApkUpdateEvents,
+} from './lib/appUpdater';
 import {
   AI_STUDIO_APPS_URL,
   StudioProjectRecord,
@@ -261,6 +272,9 @@ function StudioApp() {
     checkedAt: 0,
   });
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [apkDownload, setApkDownload] = useState<ApkDownloadState>(
+    INITIAL_APK_DOWNLOAD_STATE,
+  );
   const updateAbortRef = useRef<AbortController | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -743,6 +757,58 @@ function StudioApp() {
     };
   }, [runUpdateCheck]);
 
+  useEffect(() => {
+    return subscribeApkUpdateEvents((nextState) => {
+      setApkDownload(nextState);
+      if (nextState.phase === 'error' && nextState.message) {
+        showToast(nextState.message);
+      } else if (nextState.phase === 'permission_required') {
+        showToast('Kurulum için “Bilinmeyen uygulamaları yükle” izni verin.');
+      }
+    });
+  }, [showToast]);
+
+  const handleStartApkUpdate = useCallback(() => {
+    const targetUrl = updateInfo.downloadUrl;
+    if (!targetUrl || !targetUrl.toLowerCase().endsWith('.apk')) {
+      handleOpenInAppUrl(updateInfo.releaseUrl || RELEASES_PAGE_URL, 'Sürüm İndir');
+      return;
+    }
+    const mode = startInAppApkUpdate(targetUrl, updateInfo.apkName);
+    if (mode === 'native') {
+      setApkDownload({
+        phase: 'downloading',
+        progress: 0,
+        downloadedBytes: 0,
+        totalBytes: updateInfo.apkSizeBytes ?? 0,
+      });
+    } else if (mode === 'web_download') {
+      showToast('APK doğrudan indiriliyor…');
+    } else {
+      showToast('Geçerli bir indirme bağlantısı bulunamadı.');
+    }
+  }, [updateInfo, handleOpenInAppUrl, showToast]);
+
+  const handleCancelApkUpdate = useCallback(() => {
+    cancelInAppApkDownload();
+    setApkDownload(INITIAL_APK_DOWNLOAD_STATE);
+    showToast('İndirme iptal edildi.');
+  }, [showToast]);
+
+  const handleInstallReadyApk = useCallback(() => {
+    const ok = installReadyApk();
+    if (!ok) {
+      showToast('Kurulum ekranı açılamadı. Tekrar indirmeyi deneyin.');
+    }
+  }, [showToast]);
+
+  const handleOpenInstallPermission = useCallback(() => {
+    const ok = openInstallPermissionSettings();
+    if (!ok) {
+      showToast('Ayarlar ekranı açılamadı. Uygulama ayarlarından izin verin.');
+    }
+  }, [showToast]);
+
   // Cancel any in-flight stream on unmount
   useEffect(() => {
     return () => {
@@ -896,31 +962,117 @@ function StudioApp() {
     setIsDirty(true);
   }, []);
 
+  const persistLocalAndCloud = useCallback(
+    async (note: CachedStudioNote, opts?: {silent?: boolean}) => {
+      const status: CachedStudioNote['syncStatus'] = user ? 'pending_upsert' : 'local_only';
+      const localRecord: CachedStudioNote = {...note, syncStatus: status};
+      setOfflineNotes((prev) => upsertOfflineNote(prev, localRecord));
+      setSelectedFile(cachedNoteToDriveItem(localRecord));
+      setIsDirty(false);
+
+      if (user && isOnline) {
+        try {
+          await upsertCloudNote(user.uid, {...localRecord, syncStatus: 'synced'});
+          setOfflineNotes((prev) =>
+            upsertOfflineNote(prev, {...localRecord, syncStatus: 'synced'}),
+          );
+          setLastSyncedAt(Date.now());
+          if (!opts?.silent) showToast('Kaydedildi ve bulutla eşitlendi.');
+        } catch {
+          if (!opts?.silent) {
+            showToast('Cihazda kaydedildi. Bağlantı geldiğinde eşitlenecek.');
+          }
+        }
+      } else if (!opts?.silent) {
+        showToast(
+          user
+            ? 'Çevrimdışı kaydedildi. İnternet gelince eşitlenecek.'
+            : 'Cihaza kaydedildi.',
+        );
+      }
+    },
+    [user, isOnline, showToast],
+  );
+
+  const autoSaveDraftAfterTurn = useCallback(
+    (nextDraft: PromptDraftState, firstPromptHint?: string) => {
+      const currentFile = selectedFile;
+      const existingLocal = currentFile
+        ? offlineNotesRef.current.find(
+            (n) => n.id === currentFile.id || n.driveFileId === currentFile.id,
+          )
+        : undefined;
+
+      const rawTitle = nextDraft.title.trim();
+      const shouldAutoTitle =
+        !rawTitle || rawTitle === 'Yeni Sohbet' || rawTitle === 'Yeni Prompt';
+      const derivedTitle = shouldAutoTitle
+        ? (firstPromptHint || nextDraft.chunks.find((c) => c.role === 'user')?.text || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 64) || 'Gemini Sohbeti'
+        : rawTitle;
+
+      const finalDraft: PromptDraftState =
+        derivedTitle !== nextDraft.title
+          ? {...nextDraft, title: derivedTitle}
+          : nextDraft;
+
+      if (derivedTitle !== nextDraft.title) {
+        setDraft(finalDraft);
+      }
+
+      const id = existingLocal?.id || currentFile?.id || generateNoteId();
+      const record = draftToCachedNote({
+        id,
+        draft: finalDraft,
+        colorId: existingLocal?.colorId ?? colorMap[id] ?? 'sky',
+        starred: existingLocal?.starred ?? Boolean(currentFile?.starred),
+        createdAtMs: existingLocal?.createdAtMs,
+        driveFileId:
+          existingLocal?.driveFileId ??
+          (currentFile && currentFile.mimeType !== 'application/x-studio-cep-note'
+            ? currentFile.id
+            : undefined),
+        driveMimeType:
+          existingLocal?.driveMimeType ??
+          (currentFile && currentFile.mimeType !== 'application/x-studio-cep-note'
+            ? currentFile.mimeType
+            : undefined),
+        syncStatus: user ? 'pending_upsert' : 'local_only',
+      });
+
+      void persistLocalAndCloud(record, {silent: true});
+    },
+    [selectedFile, colorMap, user, persistLocalAndCloud],
+  );
+
   const handleStopStream = () => {
     abortRef.current?.abort();
     abortRef.current = null;
-    if (streamingText.trim() || streamingThought.trim()) {
-      setDraft((prev) => {
-        if (!prev) return prev;
-        const added: AIStudioChunk[] = [];
-        if (streamingThought.trim()) {
-          added.push({
-            id: `thought_${Date.now()}`,
-            role: 'model',
-            text: streamingThought,
-            isThought: true,
-          });
-        }
-        if (streamingText.trim()) {
-          added.push({
-            id: `model_${Date.now()}`,
-            role: 'model',
-            text: streamingText,
-          });
-        }
-        return {...prev, chunks: [...prev.chunks, ...added]};
-      });
-      setIsDirty(true);
+    if (draft && (streamingText.trim() || streamingThought.trim())) {
+      const added: AIStudioChunk[] = [];
+      if (streamingThought.trim()) {
+        added.push({
+          id: `thought_${Date.now()}`,
+          role: 'model',
+          text: streamingThought,
+          isThought: true,
+        });
+      }
+      if (streamingText.trim()) {
+        added.push({
+          id: `model_${Date.now()}`,
+          role: 'model',
+          text: streamingText,
+        });
+      }
+      const nextDraft: PromptDraftState = {
+        ...draft,
+        chunks: [...draft.chunks, ...added],
+      };
+      setDraft(nextDraft);
+      autoSaveDraftAfterTurn(nextDraft);
     }
     setIsStreaming(false);
     setStreamingText('');
@@ -982,29 +1134,29 @@ function StudioApp() {
           setStreamingText('');
           setStreamingThought('');
           abortRef.current = null;
-          setDraft((prev) => {
-            if (!prev) return prev;
-            const added: AIStudioChunk[] = [];
-            if (accThought.trim()) {
-              added.push({
-                id: `thought_${Date.now()}`,
-                role: 'model',
-                text: accThought,
-                isThought: true,
-              });
-            }
-            if (accText.trim()) {
-              added.push({
-                id: `model_${Date.now() + 1}`,
-                role: 'model',
-                text: accText,
-                sources: sources.length > 0 ? sources : undefined,
-              });
-            }
-            if (added.length === 0) return prev;
-            return {...prev, chunks: [...prev.chunks, ...added]};
-          });
-          setIsDirty(true);
+          const added: AIStudioChunk[] = [];
+          if (accThought.trim()) {
+            added.push({
+              id: `thought_${Date.now()}`,
+              role: 'model',
+              text: accThought,
+              isThought: true,
+            });
+          }
+          if (accText.trim()) {
+            added.push({
+              id: `model_${Date.now() + 1}`,
+              role: 'model',
+              text: accText,
+              sources: sources.length > 0 ? sources : undefined,
+            });
+          }
+          const finalDraft: PromptDraftState = {
+            ...draft,
+            chunks: [...nextMessages, ...added],
+          };
+          setDraft(finalDraft);
+          autoSaveDraftAfterTurn(finalDraft, userText);
         },
         onError: (err) => {
           setIsStreaming(false);
@@ -1018,7 +1170,7 @@ function StudioApp() {
         },
       });
     },
-    [draft, isStreaming, cooldownSeconds],
+    [draft, isStreaming, cooldownSeconds, autoSaveDraftAfterTurn],
   );
 
   const runConfirmed = async () => {
@@ -1031,36 +1183,6 @@ function StudioApp() {
       setConfirmState(null);
     }
   };
-
-  const persistLocalAndCloud = useCallback(
-    async (note: CachedStudioNote) => {
-      const status: CachedStudioNote['syncStatus'] = user ? 'pending_upsert' : 'local_only';
-      const localRecord: CachedStudioNote = {...note, syncStatus: status};
-      setOfflineNotes((prev) => upsertOfflineNote(prev, localRecord));
-      setSelectedFile(cachedNoteToDriveItem(localRecord));
-      setIsDirty(false);
-
-      if (user && isOnline) {
-        try {
-          await upsertCloudNote(user.uid, {...localRecord, syncStatus: 'synced'});
-          setOfflineNotes((prev) =>
-            upsertOfflineNote(prev, {...localRecord, syncStatus: 'synced'}),
-          );
-          setLastSyncedAt(Date.now());
-          showToast('Kaydedildi ve bulutla eşitlendi.');
-        } catch {
-          showToast('Cihazda kaydedildi. Bağlantı geldiğinde eşitlenecek.');
-        }
-      } else {
-        showToast(
-          user
-            ? 'Çevrimdışı kaydedildi. İnternet gelince eşitlenecek.'
-            : 'Cihaza kaydedildi.',
-        );
-      }
-    },
-    [user, isOnline, showToast],
-  );
 
   const requestSavePrompt = (mode: 'structured' | 'raw') => {
     if (!draft) return;
@@ -1675,6 +1797,11 @@ function StudioApp() {
       {!updateBannerDismissed && updateInfo.state === 'available' && (
         <UpdateBanner
           update={updateInfo}
+          apkDownload={apkDownload}
+          onStartUpdate={handleStartApkUpdate}
+          onCancelUpdate={handleCancelApkUpdate}
+          onInstallReady={handleInstallReadyApk}
+          onOpenPermissionSettings={handleOpenInstallPermission}
           onDismiss={() => setUpdateBannerDismissed(true)}
         />
       )}
@@ -1701,12 +1828,17 @@ function StudioApp() {
               isSigningIn={isSigningIn}
               theme={theme}
               updateInfo={updateInfo}
+              apkDownload={apkDownload}
               onSignIn={handleSignIn}
               onReconnectDrive={handleSignIn}
               onSyncNow={() => {
                 if (user) void syncWithCloud(user.uid, {silent: false});
               }}
               onCheckUpdate={() => void runUpdateCheck(true)}
+              onStartUpdate={handleStartApkUpdate}
+              onCancelUpdate={handleCancelApkUpdate}
+              onInstallReady={handleInstallReadyApk}
+              onOpenPermissionSettings={handleOpenInstallPermission}
               onToggleTheme={() =>
                 setTheme((t) => {
                   const next = t === 'dark' ? 'light' : 'dark';
@@ -1786,6 +1918,20 @@ function StudioApp() {
           <div className="flex h-full w-full flex-col bg-[#FAF9F5] dark:bg-[#111317]">
             <HistoryScreen
               files={combinedFiles}
+              localChats={offlineNotes
+                .filter((n) => !n.trashed && n.syncStatus !== 'pending_delete')
+                .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+                .map(cachedNoteToDriveItem)}
+              projectNames={
+                user
+                  ? Array.from(
+                      new Set([
+                        ...driveApplets.map((a) => a.name),
+                        ...customProjects.map((p) => p.name),
+                      ]),
+                    )
+                  : []
+              }
               isSignedIn={Boolean(user)}
               hasDriveToken={Boolean(token)}
               hasFolder={Boolean(folder)}
@@ -1799,7 +1945,7 @@ function StudioApp() {
               authErrorCode={authErrorCode}
               onSearchChange={setSearchQuery}
               onToggleStarredOnly={() => setStarredOnly((v) => !v)}
-              onToggleAllDriveMode={() => setAllDriveMode((v) => !v)}
+              onSetAllDriveMode={setAllDriveMode}
               onRefresh={() => {
                 if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
                 if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
@@ -1815,6 +1961,10 @@ function StudioApp() {
               onSelectChat={(file) => void openPromptFile(file, 'history')}
               onToggleFileStar={requestToggleStar}
               onStartNewChat={handleStartQuickChat}
+              onStartProjectChat={(projectName) => {
+                handleOpenGeminiForProject(projectName);
+                setEditorReturnTab('history');
+              }}
             />
           </div>
         ) : (
@@ -1950,6 +2100,21 @@ function StudioApp() {
 
       <ProjectDetailModal
         project={selectedProject}
+        projectChats={
+          selectedProject
+            ? offlineNotes
+                .filter((n) => !n.trashed && n.syncStatus !== 'pending_delete')
+                .filter((n) => {
+                  const needle = selectedProject.name.trim().toLowerCase();
+                  return (
+                    n.title.toLowerCase().includes(needle) ||
+                    n.systemInstruction.toLowerCase().includes(needle)
+                  );
+                })
+                .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+                .map(cachedNoteToDriveItem)
+            : []
+        }
         onClose={() => setSelectedProject(null)}
         onEditCustom={(record) => {
           setSelectedProject(null);
@@ -1962,6 +2127,7 @@ function StudioApp() {
         onToggleStarApplet={handleToggleAppletStar}
         onOpenInAppUrl={handleOpenInAppUrl}
         onOpenGeminiForProject={handleOpenGeminiForProject}
+        onOpenProjectChat={(file) => void openPromptFile(file, 'prompts')}
       />
 
       <InAppViewerModal

@@ -55,11 +55,22 @@ import {
   downloadFileContent,
   duplicateFileInDrive,
   findAIStudioFolder,
+  findAppletAccessHistoryFile,
+  listAppletFilesInDrive,
   listPromptFilesInFolder,
   parseAIStudioPrompt,
   updateFileContent,
   updateFileMetadata,
 } from './lib/driveApi';
+import {
+  ParsedAIStudioApplet,
+  isAppletAccessHistoryFile,
+  loadCachedDriveApplets,
+  loadStarredAppletIds,
+  parseAppletAccessHistory,
+  saveCachedDriveApplets,
+  saveStarredAppletIds,
+} from './lib/appletHistory';
 import {streamGeminiPrompt} from './lib/geminiClient';
 import {
   AIStudioChunk,
@@ -214,6 +225,20 @@ function StudioApp() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
   const [editorReturnTab, setEditorReturnTab] = useState<'prompts' | 'history'>('prompts');
+  const [driveApplets, setDriveApplets] = useState<ParsedAIStudioApplet[]>([]);
+  const [starredAppletIds, setStarredAppletIds] = useState<string[]>([]);
+  const userUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    const uid = user?.uid ?? null;
+    userUidRef.current = uid;
+    if (uid) {
+      setDriveApplets(loadCachedDriveApplets(uid));
+      setStarredAppletIds(loadStarredAppletIds(uid));
+    } else {
+      setDriveApplets([]);
+      setStarredAppletIds([]);
+    }
+  }, [user?.uid]);
   const [customProjects, setCustomProjects] = useState<StudioProjectRecord[]>(() =>
     loadLocalProjects(),
   );
@@ -467,6 +492,21 @@ function StudioApp() {
     showToast('Drive oturum süresi doldu. Projeleriniz bulutta ve cihazda güvende.');
   }, [showToast]);
 
+  const handleToggleAppletStar = useCallback((appletId: string) => {
+    setStarredAppletIds((prev) => {
+      const next = prev.includes(appletId)
+        ? prev.filter((id) => id !== appletId)
+        : [...prev, appletId];
+      saveStarredAppletIds(userUidRef.current, next);
+      return next;
+    });
+    setSelectedProject((prev) =>
+      prev && prev.driveAppletId === appletId
+        ? {...prev, starred: !prev.starred}
+        : prev,
+    );
+  }, []);
+
   const loadDriveLibrary = useCallback(
     async (activeToken: string, useAllDrive = allDriveMode) => {
       setIsLoadingFiles(true);
@@ -474,12 +514,39 @@ function StudioApp() {
       try {
         const aiFolder = await findAIStudioFolder(activeToken);
         setFolder(aiFolder);
-        const list = await listPromptFilesInFolder(
-          activeToken,
-          aiFolder?.id ?? null,
-          {allDrivePrompts: useAllDrive},
-        );
-        setFiles(list);
+        const [list, globalApplets, historyFallback] = await Promise.all([
+          listPromptFilesInFolder(activeToken, aiFolder?.id ?? null, {
+            allDrivePrompts: useAllDrive,
+          }),
+          listAppletFilesInDrive(activeToken).catch(() => [] as DriveFileItem[]),
+          findAppletAccessHistoryFile(activeToken, aiFolder?.id ?? null).catch(() => null),
+        ]);
+
+        // Merge any .applet files located outside the main folder cleanly
+        const byId = new Map<string, DriveFileItem>();
+        for (const item of list) byId.set(item.id, item);
+        for (const ap of globalApplets) {
+          if (!byId.has(ap.id)) byId.set(ap.id, ap);
+        }
+        setFiles(Array.from(byId.values()));
+
+        // Parse Google AI Studio's official My apps list (applet_access_history.json)
+        const historyFile =
+          list.find((f) => isAppletAccessHistoryFile(f)) ?? historyFallback;
+        if (historyFile) {
+          try {
+            const rawHistory = await downloadFileContent(
+              activeToken,
+              historyFile.id,
+              historyFile.mimeType,
+            );
+            const parsedApplets = parseAppletAccessHistory(rawHistory);
+            setDriveApplets(parsedApplets);
+            saveCachedDriveApplets(userUidRef.current, parsedApplets);
+          } catch {
+            // Keep previously cached applets if reading history fails transiently
+          }
+        }
       } catch (err) {
         if (err instanceof DriveAuthError) {
           handleAuthExpired();
@@ -719,6 +786,8 @@ function StudioApp() {
     setToken(null);
     setFiles([]);
     setFolder(null);
+    setDriveApplets([]);
+    setStarredAppletIds([]);
     setSelectedFile(null);
     setDraft(makeEmptyQuickDraft());
     setOriginalJson(null);
@@ -1618,7 +1687,10 @@ function StudioApp() {
               user={user}
               folder={folder}
               hasDriveToken={Boolean(token)}
-              promptCount={combinedFiles.length + (user ? customProjects.length : 0)}
+              promptCount={
+                combinedFiles.filter((f) => !isAppletAccessHistoryFile(f)).length +
+                (user ? Math.max(customProjects.length, driveApplets.length) : 0)
+              }
               pendingSyncCount={pendingSyncCount}
               isOnline={isOnline}
               isSyncing={isSyncing}
@@ -1665,7 +1737,9 @@ function StudioApp() {
               userEmail={user?.email ?? null}
               hasDriveToken={Boolean(token)}
               customProjects={customProjects}
+              driveApplets={driveApplets}
               driveFiles={combinedFiles}
+              starredAppletIds={starredAppletIds}
               starredOnly={starredOnly}
               searchQuery={searchQuery}
               viewMode={viewMode}
@@ -1688,6 +1762,7 @@ function StudioApp() {
               onOpenProject={setSelectedProject}
               onOpenDriveFile={(file) => void openPromptFile(file, 'prompts')}
               onToggleProjectStar={handleToggleProjectStar}
+              onToggleAppletStar={handleToggleAppletStar}
               onToggleFileStar={requestToggleStar}
               onRefresh={() => {
                 if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
@@ -1884,6 +1959,7 @@ function StudioApp() {
         }}
         onDeleteCustom={requestDeleteCustomProject}
         onToggleStarCustom={handleToggleProjectStar}
+        onToggleStarApplet={handleToggleAppletStar}
         onOpenInAppUrl={handleOpenInAppUrl}
         onOpenGeminiForProject={handleOpenGeminiForProject}
       />

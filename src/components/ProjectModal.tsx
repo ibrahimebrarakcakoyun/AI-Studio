@@ -118,17 +118,24 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         </div>
 
         {!editing && (
-          <button
-            type="button"
-            onClick={() => onOpenInAppUrl(AI_STUDIO_APPS_URL, 'Google AI Studio — Yeni Uygulama')}
-            className="mt-3 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-900 transition-colors hover:bg-indigo-100 dark:border-indigo-400/25 dark:bg-indigo-950/45 dark:text-indigo-100 dark:hover:bg-indigo-950/70"
-          >
-            <span className="flex items-center gap-2.5">
-              <Sparkles className="h-4.5 w-4.5 shrink-0 text-indigo-600 dark:text-sky-300" />
-              <span>AI Studio’yu uygulama içinde aç</span>
-            </span>
-            <ExternalLink className="h-4 w-4 shrink-0 opacity-75" />
-          </button>
+          <div className="mt-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => onOpenInAppUrl(AI_STUDIO_APPS_URL, 'Google AI Studio — Yeni Uygulama')}
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-900 transition-colors hover:bg-indigo-100 dark:border-indigo-400/25 dark:bg-indigo-950/45 dark:text-indigo-100 dark:hover:bg-indigo-950/70"
+            >
+              <span className="flex items-center gap-2.5">
+                <Sparkles className="h-4.5 w-4.5 shrink-0 text-indigo-600 dark:text-sky-300" />
+                <span>AI Studio’da yeni uygulama oluştur</span>
+              </span>
+              <ExternalLink className="h-4 w-4 shrink-0 opacity-75" />
+            </button>
+            <p className="px-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              PC’de <span className="font-medium">aistudio.google.com/apps</span> içinde
+              görünmesi için üstteki düğmeden oluşturun. Aşağıdaki formdan ekledikleriniz ise
+              bulut üzerinden Studio Cep web sürümünde (PC) eşitlenir.
+            </p>
+          </div>
         )}
 
         <div className="mt-4 space-y-3.5">

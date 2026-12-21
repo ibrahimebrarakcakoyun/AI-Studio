@@ -24,7 +24,8 @@ export interface UnifiedProjectView {
   aiStudioUrl?: string;
   liveUrl?: string;
   starred?: boolean;
-  customRecord: StudioProjectRecord;
+  customRecord?: StudioProjectRecord;
+  driveAppletId?: string;
 }
 
 interface ProjectDetailModalProps {
@@ -33,6 +34,7 @@ interface ProjectDetailModalProps {
   onEditCustom: (record: StudioProjectRecord) => void;
   onDeleteCustom: (record: StudioProjectRecord) => void;
   onToggleStarCustom: (record: StudioProjectRecord) => void;
+  onToggleStarApplet?: (appletId: string) => void;
   onOpenInAppUrl: (url: string, title: string) => void;
   onOpenGeminiForProject: (projectName: string) => void;
 }
@@ -43,6 +45,7 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   onEditCustom,
   onDeleteCustom,
   onToggleStarCustom,
+  onToggleStarApplet,
   onOpenInAppUrl,
   onOpenGeminiForProject,
 }) => {
@@ -52,6 +55,9 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
     ? project.aiStudioUrl!
     : AI_STUDIO_APPS_URL;
   const safeLiveUrl = isSafeHttpUrl(project.liveUrl) ? project.liveUrl! : undefined;
+  const isStarred = project.customRecord
+    ? project.customRecord.starred
+    : Boolean(project.starred);
 
   return (
     <div
@@ -145,33 +151,52 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
 
         {/* Management actions */}
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-4 dark:border-[#242A35]">
-          <button
-            type="button"
-            onClick={() => onToggleStarCustom(project.customRecord)}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#1B2029] dark:text-slate-200"
-          >
-            <Star
-              className={`h-4 w-4 ${project.customRecord.starred ? 'text-amber-500' : ''}`}
-              fill={project.customRecord.starred ? 'currentColor' : 'none'}
-            />
-            <span>{project.customRecord.starred ? 'Yıldızlı' : 'Yıldızla'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onEditCustom(project.customRecord)}
-            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#1B2029] dark:text-white"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span>Düzenle</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onDeleteCustom(project.customRecord)}
-            aria-label="Uygulamayı kaldır"
-            className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-red-200 bg-white px-3 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:bg-[#1B2029] dark:text-red-400"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          {project.customRecord ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onToggleStarCustom(project.customRecord!)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#1B2029] dark:text-slate-200"
+              >
+                <Star
+                  className={`h-4 w-4 ${isStarred ? 'text-amber-500' : ''}`}
+                  fill={isStarred ? 'currentColor' : 'none'}
+                />
+                <span>{isStarred ? 'Yıldızlı' : 'Yıldızla'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onEditCustom(project.customRecord!)}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#1B2029] dark:text-white"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>Düzenle</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteCustom(project.customRecord!)}
+                aria-label="Uygulamayı kaldır"
+                className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-red-200 bg-white px-3 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:bg-[#1B2029] dark:text-red-400"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </>
+          ) : (
+            project.driveAppletId &&
+            onToggleStarApplet && (
+              <button
+                type="button"
+                onClick={() => onToggleStarApplet(project.driveAppletId!)}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#1B2029] dark:text-slate-200"
+              >
+                <Star
+                  className={`h-4 w-4 ${isStarred ? 'text-amber-500' : ''}`}
+                  fill={isStarred ? 'currentColor' : 'none'}
+                />
+                <span>{isStarred ? 'Yıldızlı' : 'Yıldızla'}</span>
+              </button>
+            )
+          )}
         </div>
       </div>
     </div>

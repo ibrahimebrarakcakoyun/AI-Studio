@@ -119,6 +119,54 @@ export async function listPromptFilesInFolder(
   return data.files ?? [];
 }
 
+export async function findAppletAccessHistoryFile(
+  token: string,
+  folderId: string | null,
+): Promise<DriveFileItem | null> {
+  const fields = encodeURIComponent(
+    'files(id,name,mimeType,modifiedTime,createdTime,size,starred,webViewLink,parents,description)',
+  );
+
+  if (folderId) {
+    const qFolder = encodeURIComponent(
+      `'${folderId}' in parents and name = 'applet_access_history.json' and trashed = false`,
+    );
+    const resFolder = await driveFetch(
+      `${DRIVE_API}/files?q=${qFolder}&fields=${fields}&pageSize=5&orderBy=modifiedTime%20desc`,
+      token,
+    );
+    const folderData = (await resFolder.json()) as {files?: DriveFileItem[]};
+    if (folderData.files?.[0]) return folderData.files[0];
+  }
+
+  const qGlobal = encodeURIComponent(
+    `name = 'applet_access_history.json' and trashed = false`,
+  );
+  const resGlobal = await driveFetch(
+    `${DRIVE_API}/files?q=${qGlobal}&fields=${fields}&pageSize=5&orderBy=modifiedTime%20desc`,
+    token,
+  );
+  const globalData = (await resGlobal.json()) as {files?: DriveFileItem[]};
+  return globalData.files?.[0] ?? null;
+}
+
+export async function listAppletFilesInDrive(
+  token: string,
+): Promise<DriveFileItem[]> {
+  const q = encodeURIComponent(
+    `(mimeType contains 'applet' or name contains '.applet') and name != 'applet_access_history.json' and trashed = false`,
+  );
+  const fields = encodeURIComponent(
+    'files(id,name,mimeType,modifiedTime,createdTime,size,starred,webViewLink,parents,description)',
+  );
+  const res = await driveFetch(
+    `${DRIVE_API}/files?q=${q}&fields=${fields}&pageSize=50&orderBy=modifiedTime%20desc`,
+    token,
+  );
+  const data = (await res.json()) as {files?: DriveFileItem[]};
+  return data.files ?? [];
+}
+
 export async function downloadFileContent(
   token: string,
   fileId: string,

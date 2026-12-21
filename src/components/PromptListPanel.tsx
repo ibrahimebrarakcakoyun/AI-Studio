@@ -17,6 +17,7 @@ import {DriveFileItem} from '../types/studio';
 import {NoteColorId, resolveFileColor} from '../lib/noteColors';
 import {formatRelativeDate} from '../lib/templateUtils';
 import {AI_STUDIO_APPS_URL, StudioProjectRecord} from '../lib/projectsStore';
+import {ParsedAIStudioApplet, isAppletAccessHistoryFile} from '../lib/appletHistory';
 import {UnifiedProjectView} from './ProjectDetailModal';
 import {AuthErrorNotice} from './AuthErrorNotice';
 
@@ -26,7 +27,9 @@ interface PromptListPanelProps {
   userEmail: string | null;
   hasDriveToken: boolean;
   customProjects: StudioProjectRecord[];
+  driveApplets: ParsedAIStudioApplet[];
   driveFiles: DriveFileItem[];
+  starredAppletIds: string[];
   starredOnly: boolean;
   searchQuery: string;
   viewMode: 'grid' | 'list';
@@ -41,6 +44,7 @@ interface PromptListPanelProps {
   onOpenProject: (project: UnifiedProjectView) => void;
   onOpenDriveFile: (file: DriveFileItem) => void;
   onToggleProjectStar: (record: StudioProjectRecord) => void;
+  onToggleAppletStar: (appletId: string) => void;
   onToggleFileStar: (file: DriveFileItem) => void;
   onRefresh: () => void;
   onConnectGoogle: () => void;
@@ -51,6 +55,7 @@ interface PromptListPanelProps {
 }
 
 function isDriveApplet(file: DriveFileItem): boolean {
+  if (isAppletAccessHistoryFile(file)) return false;
   const mt = (file.mimeType || '').toLowerCase();
   const nm = (file.name || '').toLowerCase();
   return mt.includes('applet') || nm.endsWith('.applet');
@@ -62,7 +67,9 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
   userEmail,
   hasDriveToken,
   customProjects,
+  driveApplets,
   driveFiles,
+  starredAppletIds,
   starredOnly,
   searchQuery,
   viewMode,
@@ -77,6 +84,7 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
   onOpenProject,
   onOpenDriveFile,
   onToggleProjectStar,
+  onToggleAppletStar,
   onToggleFileStar,
   onRefresh,
   onConnectGoogle,
@@ -86,32 +94,70 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
   onOpenInAppUrl,
 }) => {
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const starredSet = new Set(starredAppletIds);
 
-  // Only show projects AFTER the user connects their Google account
-  const visibleCustomApps: UnifiedProjectView[] = isSignedIn
-    ? customProjects
-        .map((p) => ({
-          key: `app_${p.id}`,
-          name: p.name,
-          description: p.description,
-          kindLabel: p.kind === 'prompt' ? 'AI Studio Prompt' : 'AI Studio Uygulaması',
-          updatedAt: new Date(p.updatedAtMs).toISOString(),
-          aiStudioUrl: p.aiStudioUrl,
-          liveUrl: p.liveUrl,
-          starred: p.starred,
-          customRecord: p,
-        }))
-        .filter((item) => {
-          if (starredOnly && !item.starred) return false;
-          if (normalizedQuery) {
-            const hay = `${item.name} ${item.description} ${item.kindLabel}`.toLowerCase();
-            if (!hay.includes(normalizedQuery)) return false;
-          }
-          return true;
-        })
+  // Merge user-saved Firestore projects AND real Google AI Studio apps from Drive's applet_access_history.json
+  const visibleApps: UnifiedProjectView[] = isSignedIn
+    ? (() => {
+        const items: UnifiedProjectView[] = [];
+        const seenNames = new Set<string>();
+        const seenIds = new Set<string>();
+
+        // 1) Real Google AI Studio My apps parsed from Drive's applet_access_history.json
+        for (const a of driveApplets) {
+          const idKey = a.id.toLowerCase();
+          const nameKey = a.name.trim().toLowerCase();
+          if (seenIds.has(idKey)) continue;
+          seenIds.add(idKey);
+          seenNames.add(nameKey);
+          items.push({
+            key: `applet_${a.id}`,
+            name: a.name,
+            description: a.description,
+            kindLabel: 'Google AI Studio',
+            updatedAt: a.lastAccessTime,
+            aiStudioUrl: a.aiStudioUrl,
+            liveUrl: a.liveUrl,
+            starred: starredSet.has(a.id),
+            driveAppletId: a.id,
+          });
+        }
+
+        // 2) User-created/saved apps synced across Studio Cep Mobile & PC Web via Firestore
+        for (const p of customProjects) {
+          const nameKey = p.name.trim().toLowerCase();
+          if (seenNames.has(nameKey)) continue;
+          seenNames.add(nameKey);
+          items.push({
+            key: `app_${p.id}`,
+            name: p.name,
+            description: p.description,
+            kindLabel: p.kind === 'prompt' ? 'AI Studio Prompt' : 'Studio Cep (Bulut)',
+            updatedAt: new Date(p.updatedAtMs).toISOString(),
+            aiStudioUrl: p.aiStudioUrl,
+            liveUrl: p.liveUrl,
+            starred: p.starred,
+            customRecord: p,
+          });
+        }
+
+        return items
+          .filter((item) => {
+            if (starredOnly && !item.starred) return false;
+            if (normalizedQuery) {
+              const hay = `${item.name} ${item.description} ${item.kindLabel}`.toLowerCase();
+              if (!hay.includes(normalizedQuery)) return false;
+            }
+            return true;
+          })
+          .sort(
+            (a, b) =>
+              new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+          );
+      })()
     : [];
 
-  // Real Google Drive .applet project files from the user's connected Drive
+  // Real Google Drive .applet project files (excluding applet_access_history.json)
   const visibleDriveApplets = isSignedIn
     ? driveFiles
         .filter((f) => isDriveApplet(f))
@@ -128,7 +174,7 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
         })
     : [];
 
-  const totalCount = visibleCustomApps.length + visibleDriveApplets.length;
+  const totalCount = visibleApps.length + visibleDriveApplets.length;
 
   return (
     <div className="studio-scroll relative h-full w-full overflow-y-auto">
@@ -144,7 +190,7 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                 <>
                   <span>{userEmail || 'Google Hesabı'}</span>
                   <span aria-hidden="true"> · </span>
-                  <span>{totalCount} proje</span>
+                  <span>{totalCount} uygulama</span>
                 </>
               ) : (
                 <span>Projelerinizi görmek için Google hesabınızı bağlayın</span>
@@ -179,10 +225,10 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
               <button
                 type="button"
                 onClick={onCreateNewProject}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
               >
                 <Plus className="h-4 w-4" />
-                <span>Yeni Uygulama</span>
+                <span>Ekle</span>
               </button>
             </div>
           )}
@@ -327,39 +373,41 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                   </h2>
                   {!searchQuery && !starredOnly && (
                     <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      Google Drive’daki <span className="font-medium">.applet</span> dosyalarınız
-                      otomatik burada listelenir. Ayrıca Google AI Studio uygulamalarınızı
-                      buraya ekleyip hesabınızla eşitleyebilirsiniz.
+                      Google AI Studio’nun Drive’a kaydettiği <span className="font-medium">My apps</span> listeniz
+                      burada otomatik görünür. Mobilden eklediğiniz uygulamalar bulut üzerinden
+                      Studio Cep web sürümüne de (PC) eşitlenir.
                     </p>
                   )}
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={onCreateNewProject}
+                      onClick={() =>
+                        onOpenInAppUrl(AI_STUDIO_APPS_URL, 'Google AI Studio — Yeni Uygulama')
+                      }
                       className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-700"
                     >
-                      <Plus className="h-4 w-4" />
-                      <span>Uygulama Ekle</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>AI Studio’da Oluştur</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        onOpenInAppUrl(AI_STUDIO_APPS_URL, 'Google AI Studio — My apps')
-                      }
+                      onClick={onCreateNewProject}
                       className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#1C2029] dark:text-slate-200"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span>AI Studio’yu İçeride Aç</span>
+                      <Plus className="h-4 w-4" />
+                      <span>Buraya Ekle</span>
                     </button>
                   </div>
                 </div>
               ) : viewMode === 'grid' ? (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {visibleCustomApps.map((item) => {
-                    const color = resolveFileColor(
-                      item.customRecord.id,
-                      {[item.customRecord.id]: item.customRecord.colorId},
-                    );
+                  {visibleApps.map((item) => {
+                    const color = item.customRecord
+                      ? resolveFileColor(
+                          item.customRecord.id,
+                          {[item.customRecord.id]: item.customRecord.colorId},
+                        )
+                      : resolveFileColor(item.key, colorMap);
                     const dateStr = formatRelativeDate(item.updatedAt);
                     return (
                       <article
@@ -376,7 +424,11 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                             <div className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-600 dark:text-sky-400">
                               <Sparkles className="h-3 w-3 shrink-0" />
                               <span className="truncate">
-                                {item.customRecord.kind === 'prompt' ? 'Prompt' : 'AI Studio'}
+                                {item.customRecord
+                                  ? item.customRecord.kind === 'prompt'
+                                    ? 'Prompt'
+                                    : 'Studio Cep'
+                                  : 'AI Studio'}
                               </span>
                             </div>
                             <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-slate-900 dark:text-white">
@@ -398,7 +450,13 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                         <button
                           type="button"
                           aria-label={item.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
-                          onClick={() => onToggleProjectStar(item.customRecord)}
+                          onClick={() => {
+                            if (item.customRecord) {
+                              onToggleProjectStar(item.customRecord);
+                            } else if (item.driveAppletId) {
+                              onToggleAppletStar(item.driveAppletId);
+                            }
+                          }}
                           className={`absolute right-1.5 bottom-1.5 flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 ${
                             item.starred ? 'text-amber-500' : 'text-slate-400'
                           }`}
@@ -452,7 +510,7 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                 </div>
               ) : (
                 <ul className="space-y-2">
-                  {visibleCustomApps.map((item) => {
+                  {visibleApps.map((item) => {
                     const dateStr = formatRelativeDate(item.updatedAt);
                     return (
                       <li
@@ -469,7 +527,11 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                               {item.name}
                             </span>
                             <span className="shrink-0 text-[11px] font-medium text-indigo-600 dark:text-sky-400">
-                              {item.customRecord.kind === 'prompt' ? 'Prompt' : 'AI Studio'}
+                              {item.customRecord
+                                ? item.customRecord.kind === 'prompt'
+                                  ? 'Prompt'
+                                  : 'Studio Cep'
+                                : 'AI Studio'}
                             </span>
                           </div>
                           {item.description && (
@@ -482,7 +544,13 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
                         <button
                           type="button"
                           aria-label={item.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
-                          onClick={() => onToggleProjectStar(item.customRecord)}
+                          onClick={() => {
+                            if (item.customRecord) {
+                              onToggleProjectStar(item.customRecord);
+                            } else if (item.driveAppletId) {
+                              onToggleAppletStar(item.driveAppletId);
+                            }
+                          }}
                           className={`flex min-w-[44px] shrink-0 items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 ${
                             item.starred ? 'text-amber-500' : 'text-slate-400'
                           }`}

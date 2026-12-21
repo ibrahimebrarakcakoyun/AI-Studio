@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {DriveFileItem} from '../types/studio';
 import {formatByteSize, formatRelativeDate} from '../lib/templateUtils';
+import {isAppletAccessHistoryFile} from '../lib/appletHistory';
 import {AuthErrorNotice} from './AuthErrorNotice';
 
 interface HistoryScreenProps {
@@ -78,6 +79,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const visibleChats = files.filter((f) => {
+    if (isAppletAccessHistoryFile(f)) return false;
     if (starredOnly && !f.starred) return false;
     if (normalizedQuery) {
       const inName = f.name.toLowerCase().includes(normalizedQuery);
@@ -126,7 +128,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
               className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
             >
               <Plus className="h-4 w-4" />
-              <span>Yeni Sohbet</span>
+              <span className="hidden sm:inline">Yeni Sohbet</span>
+              <span className="sm:hidden">Yeni</span>
             </button>
           </div>
         </div>

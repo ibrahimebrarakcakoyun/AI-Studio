@@ -12,10 +12,7 @@ export interface ProjectFormValues {
   description: string;
   kind: ProjectKind;
   aiStudioUrl: string;
-  githubUrl: string;
-  githubFullName?: string;
   liveUrl: string;
-  apkUrl: string;
   colorId: NoteColorId;
 }
 
@@ -26,6 +23,7 @@ interface ProjectModalProps {
   busy?: boolean;
   onClose: () => void;
   onSave: (values: ProjectFormValues, existingId?: string) => void;
+  onOpenInAppUrl: (url: string, title: string) => void;
 }
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
@@ -35,14 +33,13 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   busy = false,
   onClose,
   onSave,
+  onOpenInAppUrl,
 }) => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [kind, setKind] = useState<ProjectKind>('app');
   const [aiStudioUrl, setAiStudioUrl] = useState('');
-  const [githubUrl, setGithubUrl] = useState('');
   const [liveUrl, setLiveUrl] = useState('');
-  const [apkUrl, setApkUrl] = useState('');
   const [colorId, setColorId] = useState<NoteColorId>('sky');
 
   useEffect(() => {
@@ -52,27 +49,21 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setDescription(editing.description);
       setKind(editing.kind);
       setAiStudioUrl(editing.aiStudioUrl || '');
-      setGithubUrl(editing.githubUrl || '');
       setLiveUrl(editing.liveUrl || '');
-      setApkUrl(editing.apkUrl || '');
       setColorId(editing.colorId);
     } else if (initialValues) {
       setName(initialValues.name || '');
       setDescription(initialValues.description || '');
       setKind(initialValues.kind || 'app');
       setAiStudioUrl(initialValues.aiStudioUrl || '');
-      setGithubUrl(initialValues.githubUrl || '');
       setLiveUrl(initialValues.liveUrl || '');
-      setApkUrl(initialValues.apkUrl || '');
       setColorId(initialValues.colorId || 'sky');
     } else {
       setName('');
       setDescription('');
       setKind('app');
       setAiStudioUrl('');
-      setGithubUrl('');
       setLiveUrl('');
-      setApkUrl('');
       setColorId('sky');
     }
   }, [open, editing, initialValues]);
@@ -81,20 +72,13 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedGithub = githubUrl.trim();
-    const matchRepo = cleanedGithub.match(/github\.com\/([a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+)/i);
     onSave(
       {
         name: name.trim() || 'Yeni Uygulama',
         description: description.trim(),
         kind,
-        aiStudioUrl: aiStudioUrl.trim(),
-        githubUrl: cleanedGithub,
-        githubFullName: matchRepo
-          ? matchRepo[1].replace(/\.git$/i, '')
-          : initialValues?.githubFullName || editing?.githubFullName,
+        aiStudioUrl: aiStudioUrl.trim() || AI_STUDIO_APPS_URL,
         liveUrl: liveUrl.trim(),
-        apkUrl: apkUrl.trim(),
         colorId,
       },
       editing?.id,
@@ -120,7 +104,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             id="project-modal-title"
             className="font-display text-base font-bold text-slate-900 dark:text-white"
           >
-            {editing ? 'Projeyi Düzenle' : 'Proje Ekle'}
+            {editing ? 'Uygulamayı Düzenle' : 'AI Studio Uygulaması Ekle'}
           </h2>
           <button
             type="button"
@@ -134,18 +118,17 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         </div>
 
         {!editing && (
-          <a
-            href={AI_STUDIO_APPS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-3 flex min-h-[48px] items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-900 transition-colors hover:bg-indigo-100 dark:border-indigo-400/25 dark:bg-indigo-950/45 dark:text-indigo-100 dark:hover:bg-indigo-950/70"
+          <button
+            type="button"
+            onClick={() => onOpenInAppUrl(AI_STUDIO_APPS_URL, 'Google AI Studio — Yeni Uygulama')}
+            className="mt-3 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-900 transition-colors hover:bg-indigo-100 dark:border-indigo-400/25 dark:bg-indigo-950/45 dark:text-indigo-100 dark:hover:bg-indigo-950/70"
           >
             <span className="flex items-center gap-2.5">
               <Sparkles className="h-4.5 w-4.5 shrink-0 text-indigo-600 dark:text-sky-300" />
-              <span>AI Studio’da yeni uygulama başlat</span>
+              <span>AI Studio’yu uygulama içinde aç</span>
             </span>
             <ExternalLink className="h-4 w-4 shrink-0 opacity-75" />
-          </a>
+          </button>
         )}
 
         <div className="mt-4 space-y-3.5">
@@ -154,7 +137,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               htmlFor="proj-name"
               className="block text-xs font-medium text-slate-600 dark:text-slate-300"
             >
-              Proje adı
+              Uygulama adı
             </label>
             <input
               id="proj-name"
@@ -162,7 +145,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Örn: RenkNot, Studio Cep"
+              placeholder="Örn: RenkNot, VakitHava Android Auto"
               className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-[#2A303C] dark:bg-[#0F1217] dark:text-white"
             />
           </div>
@@ -171,12 +154,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             <span className="block text-xs font-medium text-slate-600 dark:text-slate-300">
               Tür
             </span>
-            <div className="mt-1 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-[#0F1217]">
+            <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-[#0F1217]">
               {(
                 [
-                  {id: 'app', label: 'Uygulama'},
-                  {id: 'repo', label: 'GitHub'},
-                  {id: 'prompt', label: 'Prompt'},
+                  {id: 'app', label: 'AI Studio Uygulaması'},
+                  {id: 'prompt', label: 'Prompt / Sohbet'},
                 ] as const
               ).map((opt) => (
                 <button
@@ -231,55 +213,19 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
           <div>
             <label
-              htmlFor="proj-github"
+              htmlFor="proj-live"
               className="block text-xs font-medium text-slate-600 dark:text-slate-300"
             >
-              GitHub depo bağlantısı
+              Canlı uygulama URL (isteğe bağlı)
             </label>
             <input
-              id="proj-github"
+              id="proj-live"
               type="url"
-              value={githubUrl}
-              onChange={(e) => setGithubUrl(e.target.value)}
-              placeholder="https://github.com/kullanici/depo"
+              value={liveUrl}
+              onChange={(e) => setLiveUrl(e.target.value)}
+              placeholder="https://..."
               className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-[#2A303C] dark:bg-[#0F1217] dark:text-white"
             />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="proj-live"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                Canlı URL
-              </label>
-              <input
-                id="proj-live"
-                type="url"
-                value={liveUrl}
-                onChange={(e) => setLiveUrl(e.target.value)}
-                placeholder="https://..."
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-[#2A303C] dark:bg-[#0F1217] dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="proj-apk"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
-              >
-                APK / Sürüm URL
-              </label>
-              <input
-                id="proj-apk"
-                type="url"
-                value={apkUrl}
-                onChange={(e) => setApkUrl(e.target.value)}
-                placeholder="https://github.com/.../releases"
-                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-[#2A303C] dark:bg-[#0F1217] dark:text-white"
-              />
-            </div>
           </div>
 
           <div className="flex items-center justify-between pt-1">

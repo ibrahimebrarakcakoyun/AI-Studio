@@ -1,8 +1,7 @@
 import React from 'react';
 import {
+  Cloud,
   ExternalLink,
-  FolderPlus,
-  GitBranch,
   Globe,
   HardDrive,
   LayoutGrid,
@@ -16,46 +15,34 @@ import {
 } from 'lucide-react';
 import {DriveFileItem} from '../types/studio';
 import {NoteColorId, resolveFileColor} from '../lib/noteColors';
-import {formatByteSize, formatRelativeDate} from '../lib/templateUtils';
+import {formatRelativeDate} from '../lib/templateUtils';
 import {AI_STUDIO_APPS_URL, StudioProjectRecord} from '../lib/projectsStore';
-import {GitHubRepoItem} from '../lib/githubProjects';
 import {UnifiedProjectView} from './ProjectDetailModal';
 
-export type ProjectsSourceTab = 'projects' | 'drive';
-
 interface PromptListPanelProps {
-  sourceTab: ProjectsSourceTab;
-  customProjects: StudioProjectRecord[];
-  githubRepos: GitHubRepoItem[];
-  githubUsername: string;
-  isLoadingRepos: boolean;
-  reposError: string | null;
-  files: DriveFileItem[];
-  selectedFileId: string | null;
-  folderName: string | null;
-  hasFolder: boolean;
+  isSignedIn: boolean;
+  isSigningIn: boolean;
+  userEmail: string | null;
   hasDriveToken: boolean;
-  allDriveMode: boolean;
+  customProjects: StudioProjectRecord[];
+  driveFiles: DriveFileItem[];
   starredOnly: boolean;
   searchQuery: string;
   viewMode: 'grid' | 'list';
   colorMap: Record<string, NoteColorId>;
   isLoading: boolean;
   error: string | null;
-  onChangeSourceTab: (tab: ProjectsSourceTab) => void;
   onSearchChange: (q: string) => void;
   onToggleViewMode: () => void;
   onToggleStarredOnly: () => void;
-  onToggleAllDriveMode: () => void;
-  onSelectFile: (file: DriveFileItem) => void;
   onOpenProject: (project: UnifiedProjectView) => void;
+  onOpenDriveFile: (file: DriveFileItem) => void;
   onToggleProjectStar: (record: StudioProjectRecord) => void;
-  onRefresh: () => void;
-  onConnectDrive: () => void;
-  onCreateNewProject: () => void;
-  onStartQuickChat: () => void;
-  onCreateFolder: () => void;
   onToggleFileStar: (file: DriveFileItem) => void;
+  onRefresh: () => void;
+  onConnectGoogle: () => void;
+  onCreateNewProject: () => void;
+  onOpenInAppUrl: (url: string, title: string) => void;
 }
 
 function isDriveApplet(file: DriveFileItem): boolean {
@@ -65,605 +52,470 @@ function isDriveApplet(file: DriveFileItem): boolean {
 }
 
 export const PromptListPanel: React.FC<PromptListPanelProps> = ({
-  sourceTab,
-  customProjects,
-  githubRepos,
-  githubUsername,
-  isLoadingRepos,
-  reposError,
-  files,
-  selectedFileId,
-  folderName,
-  hasFolder,
+  isSignedIn,
+  isSigningIn,
+  userEmail,
   hasDriveToken,
-  allDriveMode,
+  customProjects,
+  driveFiles,
   starredOnly,
   searchQuery,
   viewMode,
   colorMap,
   isLoading,
   error,
-  onChangeSourceTab,
   onSearchChange,
   onToggleViewMode,
   onToggleStarredOnly,
-  onToggleAllDriveMode,
-  onSelectFile,
   onOpenProject,
+  onOpenDriveFile,
   onToggleProjectStar,
-  onRefresh,
-  onConnectDrive,
-  onCreateNewProject,
-  onStartQuickChat,
-  onCreateFolder,
   onToggleFileStar,
+  onRefresh,
+  onConnectGoogle,
+  onCreateNewProject,
+  onOpenInAppUrl,
 }) => {
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
-  // Merge user-saved projects with live GitHub repos (deduplicate by fullName)
-  const pinnedRepoNames = new Set(
-    customProjects
-      .map((p) => (p.githubFullName || '').toLowerCase())
-      .filter(Boolean),
-  );
+  // Only show projects AFTER the user connects their Google account
+  const visibleCustomApps: UnifiedProjectView[] = isSignedIn
+    ? customProjects
+        .map((p) => ({
+          key: `app_${p.id}`,
+          name: p.name,
+          description: p.description,
+          kindLabel: p.kind === 'prompt' ? 'AI Studio Prompt' : 'AI Studio Uygulaması',
+          updatedAt: new Date(p.updatedAtMs).toISOString(),
+          aiStudioUrl: p.aiStudioUrl,
+          liveUrl: p.liveUrl,
+          starred: p.starred,
+          customRecord: p,
+        }))
+        .filter((item) => {
+          if (starredOnly && !item.starred) return false;
+          if (normalizedQuery) {
+            const hay = `${item.name} ${item.description} ${item.kindLabel}`.toLowerCase();
+            if (!hay.includes(normalizedQuery)) return false;
+          }
+          return true;
+        })
+    : [];
 
-  const customViews: UnifiedProjectView[] = customProjects.map((p) => ({
-    key: `custom_${p.id}`,
-    name: p.name,
-    description: p.description,
-    source: 'custom',
-    kindLabel:
-      p.kind === 'app'
-        ? 'AI Studio Uygulaması'
-        : p.kind === 'repo'
-          ? 'GitHub Projesi'
-          : 'Prompt Projesi',
-    updatedAt: new Date(p.updatedAtMs).toISOString(),
-    aiStudioUrl: p.aiStudioUrl,
-    githubUrl: p.githubUrl,
-    githubFullName: p.githubFullName,
-    liveUrl: p.liveUrl,
-    apkUrl: p.apkUrl,
-    starred: p.starred,
-    customRecord: p,
-  }));
+  // Real Google Drive .applet project files from the user's connected Drive
+  const visibleDriveApplets = isSignedIn
+    ? driveFiles
+        .filter((f) => isDriveApplet(f))
+        .filter((f) => {
+          if (starredOnly && !f.starred) return false;
+          if (normalizedQuery) {
+            const inName = f.name.toLowerCase().includes(normalizedQuery);
+            const inDesc = Boolean(
+              f.description && f.description.toLowerCase().includes(normalizedQuery),
+            );
+            if (!inName && !inDesc) return false;
+          }
+          return true;
+        })
+    : [];
 
-  const repoViews: UnifiedProjectView[] = githubRepos
-    .filter((r) => !pinnedRepoNames.has(r.fullName.toLowerCase()))
-    .map((r) => ({
-      key: `gh_${r.id}`,
-      name: r.name,
-      description: r.description,
-      source: 'github',
-      kindLabel: 'GitHub Deposu',
-      updatedAt: r.pushedAt || r.updatedAt,
-      language: r.language || undefined,
-      githubUrl: r.htmlUrl,
-      githubFullName: r.fullName,
-      liveUrl: r.homepage || undefined,
-      starred: false,
-      repoRecord: r,
-    }));
-
-  const unifiedProjects: UnifiedProjectView[] = [...customViews, ...repoViews].filter((item) => {
-    if (starredOnly && !item.starred) return false;
-    if (normalizedQuery) {
-      const hay = `${item.name} ${item.description} ${item.githubFullName || ''} ${item.language || ''}`.toLowerCase();
-      if (!hay.includes(normalizedQuery)) return false;
-    }
-    return true;
-  });
-
-  const visibleFiles = files.filter((f) => {
-    if (starredOnly && !f.starred) return false;
-    if (normalizedQuery) {
-      const inName = f.name.toLowerCase().includes(normalizedQuery);
-      const inDesc = Boolean(
-        f.description && f.description.toLowerCase().includes(normalizedQuery),
-      );
-      if (!inName && !inDesc) return false;
-    }
-    return true;
-  });
-
-  const activeBusy = sourceTab === 'projects' ? isLoadingRepos : isLoading;
+  const totalCount = visibleCustomApps.length + visibleDriveApplets.length;
 
   return (
-    <div className="relative flex h-full flex-col">
-      {/* Search & Controls */}
-      <div className="shrink-0 px-3.5 pt-3 pb-2.5">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={
-                sourceTab === 'projects' ? 'Proje veya repo ara…' : 'Drive dosyası ara…'
-              }
-              aria-label="Proje ara"
-              className="min-h-[44px] w-full rounded-2xl border border-slate-200/90 bg-white pr-9 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-[#262C38] dark:bg-[#151821] dark:text-[#F3F4F6] dark:focus:border-indigo-400"
-            />
-            {searchQuery && (
+    <div className="studio-scroll relative h-full w-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-4xl px-4 pt-4 pb-24">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="truncate font-display text-lg font-bold text-slate-900 dark:text-white">
+              Uygulamalarım
+            </h1>
+            <p className="mt-0.5 truncate text-xs text-slate-500 tabular-nums dark:text-slate-400">
+              {isSignedIn ? (
+                <>
+                  <span>{userEmail || 'Google Hesabı'}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span>{totalCount} proje</span>
+                </>
+              ) : (
+                <span>Projelerinizi görmek için Google hesabınızı bağlayın</span>
+              )}
+            </p>
+          </div>
+
+          {isSignedIn && (
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                aria-label="Aramayı temizle"
-                onClick={() => onSearchChange('')}
-                className="absolute top-1/2 right-1.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                onClick={onToggleViewMode}
+                title={viewMode === 'grid' ? 'Liste görünümü' : 'Izgara görünümü'}
+                aria-label={viewMode === 'grid' ? 'Liste görünümüne geç' : 'Izgara görünümüne geç'}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#262C38] dark:bg-[#151821] dark:text-slate-200"
               >
-                <X className="h-4 w-4" />
+                {viewMode === 'grid' ? (
+                  <List className="h-4 w-4" />
+                ) : (
+                  <LayoutGrid className="h-4 w-4" />
+                )}
               </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={onToggleViewMode}
-            title={viewMode === 'grid' ? 'Liste görünümü' : 'Izgara görünümü'}
-            aria-label={viewMode === 'grid' ? 'Liste görünümüne geç' : 'Izgara görünümüne geç'}
-            className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl border border-slate-200/90 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-[#262C38] dark:bg-[#151821] dark:text-slate-200 dark:hover:bg-[#1D2230]"
-          >
-            {viewMode === 'grid' ? (
-              <List className="h-4 w-4" />
-            ) : (
-              <LayoutGrid className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={activeBusy}
-            title="Yenile"
-            aria-label="Listeyi yenile"
-            className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl border border-slate-200/90 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-[#262C38] dark:bg-[#151821] dark:text-slate-200 dark:hover:bg-[#1D2230]"
-          >
-            <RefreshCw className={`h-4 w-4 ${activeBusy ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-
-        {/* Source tabs + Star filter */}
-        <div className="mt-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 rounded-xl bg-slate-200/65 p-0.5 dark:bg-[#1A1F2B]">
-            <button
-              type="button"
-              onClick={() => onChangeSourceTab('projects')}
-              className={`min-h-[32px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
-                sourceTab === 'projects'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2A3244] dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              Projeler
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeSourceTab('drive')}
-              className={`min-h-[32px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
-                sourceTab === 'drive'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2A3244] dark:text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              Drive
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={onToggleStarredOnly}
-            aria-pressed={starredOnly}
-            className={`inline-flex min-h-[34px] items-center gap-1 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
-              starredOnly
-                ? 'border-indigo-400/70 bg-indigo-50 text-indigo-900 dark:border-indigo-400/40 dark:bg-indigo-950/60 dark:text-indigo-200'
-                : 'border-slate-200/90 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#262C38] dark:bg-[#151821] dark:text-slate-300'
-            }`}
-          >
-            <Star
-              className="h-3.5 w-3.5"
-              fill={starredOnly ? 'currentColor' : 'none'}
-            />
-            <span>Yıldızlı</span>
-          </button>
-        </div>
-
-        {/* Direct AI Studio Build Launcher Bar */}
-        <div className="mt-2.5 grid grid-cols-2 gap-2">
-          <a
-            href={AI_STUDIO_APPS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span>AI Studio Apps</span>
-            <ExternalLink className="h-3 w-3 shrink-0 opacity-80" />
-          </a>
-          <button
-            type="button"
-            onClick={onCreateNewProject}
-            className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 text-xs font-semibold text-slate-800 whitespace-nowrap transition-colors hover:bg-slate-50 dark:border-[#2A3240] dark:bg-[#181C26] dark:text-slate-100 dark:hover:bg-[#212736]"
-          >
-            <Plus className="h-3.5 w-3.5 shrink-0" />
-            <span>Proje Ekle</span>
-          </button>
-        </div>
-
-        <p className="mt-2 px-0.5 text-xs text-slate-500 dark:text-slate-400">
-          {sourceTab === 'projects' ? (
-            <>
-              <span>@{githubUsername}</span>
-              <span aria-hidden="true"> · </span>
-              <span className="tabular-nums">{unifiedProjects.length}</span>
-              <span> proje</span>
-            </>
-          ) : (
-            <>
-              <span>{allDriveMode ? 'Tüm Drive' : folderName || 'Google AI Studio'}</span>
-              <span aria-hidden="true"> · </span>
-              <span className="tabular-nums">{visibleFiles.length}</span>
-              <span> dosya</span>
-            </>
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={isLoading}
+                aria-label="Listeyi yenile"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-[#262C38] dark:bg-[#151821] dark:text-slate-200"
+              >
+                <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onCreateNewProject}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Yeni Uygulama</span>
+              </button>
+            </div>
           )}
-        </p>
-      </div>
+        </div>
 
-      {/* Main List Body */}
-      <div className="studio-scroll flex-1 overflow-y-auto px-3.5 pt-1 pb-24">
-        {sourceTab === 'projects' ? (
+        {/* Not signed in: clean Google Account Gate (zero hardcoded fake apps!) */}
+        {!isSignedIn ? (
+          <div className="mx-auto mt-10 max-w-md rounded-3xl border border-indigo-200/80 bg-white p-6 text-center shadow-xs dark:border-indigo-500/25 dark:bg-[#151923]">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-sky-300">
+              <Cloud className="h-7 w-7" />
+            </div>
+            <h2 className="mt-4 font-display text-lg font-bold text-slate-900 dark:text-white">
+              Google Hesabınızı Bağlayın
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Uygulamalarım ekranında yalnızca kendi Google hesabınıza bağlı
+              Google AI Studio ve Google Drive projeleriniz listelenir.
+            </p>
+            <button
+              type="button"
+              onClick={onConnectGoogle}
+              disabled={isSigningIn}
+              className="mt-5 flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl border border-black/15 bg-white px-4 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-white/15 dark:bg-[#1B202C] dark:text-white dark:hover:bg-[#232938]"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                <path
+                  fill="#EA4335"
+                  d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                />
+                <path
+                  fill="#4285F4"
+                  d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                />
+              </svg>
+              <span>{isSigningIn ? 'Bağlanıyor…' : 'Google ile Giriş Yap'}</span>
+            </button>
+          </div>
+        ) : (
           <>
-            {reposError && (
-              <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/35 dark:text-amber-200">
-                <p>{reposError}</p>
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  className="mt-2 min-h-[34px] rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700"
-                >
-                  Tekrar Dene
-                </button>
-              </div>
-            )}
-
-            {isLoadingRepos && unifiedProjects.length === 0 ? (
-              <div className={viewMode === 'grid' ? 'grid grid-cols-2 gap-2.5' : 'space-y-2.5'}>
-                {[0, 1, 2, 3].map((i) => (
-                  <div
-                    key={i}
-                    className="h-28 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-[#191E29]"
-                  />
-                ))}
-              </div>
-            ) : unifiedProjects.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/90 bg-white/60 px-5 py-10 text-center dark:border-[#2A303B] dark:bg-[#141821]">
-                <Sparkles className="h-7 w-7 text-indigo-500" />
-                <p className="mt-2.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                  {searchQuery || starredOnly
-                    ? 'Aramaya uyan proje bulunamadı.'
-                    : 'Henüz proje listelenmedi'}
-                </p>
-                {!searchQuery && !starredOnly && (
-                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    Google AI Studio’daki uygulamalarınızı açın veya GitHub deponuzu
-                    yenileyin.
-                  </p>
+            {/* Search & Star filter */}
+            <div className="mt-4 flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder="Projelerimde ara…"
+                  aria-label="Projelerimde ara"
+                  className="min-h-[44px] w-full rounded-2xl border border-slate-200/90 bg-white pr-9 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-[#262C38] dark:bg-[#151821] dark:text-[#F3F4F6] dark:focus:border-indigo-400"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Aramayı temizle"
+                    onClick={() => onSearchChange('')}
+                    className="absolute top-1/2 right-1.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 )}
               </div>
-            ) : viewMode === 'grid' ? (
-              <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-1 xl:grid-cols-2">
-                {unifiedProjects.map((item) => {
-                  const color = resolveFileColor(
-                    item.customRecord?.id || item.key,
-                    item.customRecord
-                      ? {[item.customRecord.id]: item.customRecord.colorId}
-                      : colorMap,
-                  );
-                  const dateStr = formatRelativeDate(item.updatedAt);
-                  return (
-                    <article
-                      key={item.key}
-                      className={`group relative flex min-h-[128px] flex-col overflow-hidden rounded-2xl border bg-white transition-all hover:border-indigo-400/60 dark:border-[#242A37] dark:bg-[#151923] dark:hover:border-indigo-400/50 ${
-                        item.source === 'custom' ? color.cardClass : 'border-slate-200/90'
-                      }`}
-                    >
-                      <div
-                        className={`h-1.5 w-full shrink-0 ${
-                          item.source === 'custom' ? color.topBar : 'bg-indigo-500'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => onOpenProject(item)}
-                        className="flex flex-1 flex-col justify-between p-3 text-left"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-600 dark:text-sky-400">
-                            {item.source === 'github' ? (
-                              <GitBranch className="h-3 w-3 shrink-0" />
-                            ) : (
-                              <Sparkles className="h-3 w-3 shrink-0" />
-                            )}
-                            <span className="truncate">
-                              {item.language || (item.source === 'github' ? 'GitHub' : 'Uygulama')}
-                            </span>
-                          </div>
-                          <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-slate-900 dark:text-white">
-                            {item.name}
-                          </h3>
-                          {item.description && (
-                            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                              {item.description}
-                            </p>
-                          )}
-                        </div>
-                        <div className="mt-2.5 flex items-center justify-between gap-1 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                          <span className="truncate">{dateStr || ''}</span>
-                          <div className="flex items-center gap-1">
-                            {item.liveUrl && (
-                              <Globe className="h-3 w-3 text-sky-500" aria-label="Canlı URL var" />
-                            )}
-                          </div>
-                        </div>
-                      </button>
 
-                      {item.customRecord && (
-                        <button
-                          type="button"
-                          aria-label={item.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
-                          onClick={() => onToggleProjectStar(item.customRecord!)}
-                          className={`absolute right-1.5 bottom-1.5 flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 ${
-                            item.starred ? 'text-amber-500' : 'text-slate-400'
-                          }`}
-                        >
-                          <Star
-                            className="h-3.5 w-3.5"
-                            fill={item.starred ? 'currentColor' : 'none'}
-                          />
-                        </button>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                {unifiedProjects.map((item) => {
-                  const dateStr = formatRelativeDate(item.updatedAt);
-                  return (
-                    <li
-                      key={item.key}
-                      className="flex items-stretch overflow-hidden rounded-2xl border border-slate-200/90 bg-white transition-colors hover:border-indigo-400/60 dark:border-[#242A37] dark:bg-[#151923] dark:hover:border-indigo-400/50"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onOpenProject(item)}
-                        className="flex min-h-[68px] min-w-0 flex-1 flex-col justify-center px-3.5 py-2.5 text-left"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                            {item.name}
-                          </span>
-                          <span className="shrink-0 text-[11px] font-medium text-indigo-600 dark:text-sky-400">
-                            {item.language || (item.source === 'github' ? 'GitHub' : 'App')}
-                          </span>
-                        </div>
-                        {item.description && (
-                          <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
-                            {item.description}
-                          </p>
-                        )}
-                        <p className="mt-1 text-[11px] text-slate-400 tabular-nums">
-                          {dateStr}
-                        </p>
-                      </button>
-                      {item.customRecord && (
-                        <button
-                          type="button"
-                          aria-label={item.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
-                          onClick={() => onToggleProjectStar(item.customRecord!)}
-                          className={`flex min-w-[44px] shrink-0 items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 ${
-                            item.starred ? 'text-amber-500' : 'text-slate-400'
-                          }`}
-                        >
-                          <Star
-                            className="h-4 w-4"
-                            fill={item.starred ? 'currentColor' : 'none'}
-                          />
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </>
-        ) : (
-          /* Drive Tab: Real Google AI Studio Drive files (.applet & .prompt) */
-          <>
-            <div className="mb-2.5 flex items-center gap-1 rounded-xl bg-slate-200/55 p-0.5 dark:bg-[#191E28]">
               <button
                 type="button"
-                onClick={() => {
-                  if (allDriveMode) onToggleAllDriveMode();
-                }}
-                className={`min-h-[30px] flex-1 rounded-lg text-xs font-medium transition-colors ${
-                  !allDriveMode
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2A3244] dark:text-white'
-                    : 'text-slate-500 dark:text-slate-400'
+                onClick={onToggleStarredOnly}
+                aria-pressed={starredOnly}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                  starredOnly
+                    ? 'border-indigo-400/70 bg-indigo-50 text-indigo-900 dark:border-indigo-400/40 dark:bg-indigo-950/60 dark:text-indigo-200'
+                    : 'border-slate-200/90 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#262C38] dark:bg-[#151821] dark:text-slate-300'
                 }`}
               >
-                Google AI Studio
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!allDriveMode) onToggleAllDriveMode();
-                }}
-                className={`min-h-[30px] flex-1 rounded-lg text-xs font-medium transition-colors ${
-                  allDriveMode
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-[#2A3244] dark:text-white'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                Tüm Drive
+                <Star className="h-3.5 w-3.5" fill={starredOnly ? 'currentColor' : 'none'} />
+                <span>Yıldızlı</span>
               </button>
             </div>
 
             {!hasDriveToken && (
-              <div className="mb-3 rounded-2xl border border-indigo-200 bg-indigo-50/80 p-4 text-center dark:border-indigo-500/25 dark:bg-indigo-950/35">
-                <HardDrive className="mx-auto h-6 w-6 text-indigo-600 dark:text-sky-400" />
-                <h3 className="mt-2 font-display text-sm font-bold text-slate-900 dark:text-white">
-                  Drive’daki AI Studio dosyalarını çek
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  Google Drive hesabınızı bağlayıp AI Studio klasöründeki tüm
-                  uygulama ve prompt dosyalarına doğrudan ulaşın.
-                </p>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2.5 text-xs text-slate-700 dark:border-indigo-500/25 dark:bg-indigo-950/35 dark:text-slate-200">
+                <span className="flex items-center gap-2">
+                  <HardDrive className="h-4 w-4 shrink-0 text-indigo-600 dark:text-sky-400" />
+                  <span>Drive’daki .applet projelerini çekmek için Drive erişimini yenileyin.</span>
+                </span>
                 <button
                   type="button"
-                  onClick={onConnectDrive}
-                  className="mt-3 min-h-[42px] w-full rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                  onClick={onConnectGoogle}
+                  className="min-h-[34px] rounded-lg bg-indigo-600 px-3 font-semibold text-white hover:bg-indigo-700"
                 >
-                  Google Drive’a Bağlan
+                  Drive’ı Bağla
                 </button>
               </div>
             )}
 
             {error && (
-              <div className="mb-3 rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/35 dark:text-red-200">
+              <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/35 dark:text-red-200">
                 <p>{error}</p>
                 <button
                   type="button"
                   onClick={onRefresh}
-                  className="mt-2.5 min-h-[36px] rounded-xl bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+                  className="mt-2 min-h-[34px] rounded-lg bg-red-600 px-3 font-semibold text-white"
                 >
                   Tekrar Dene
                 </button>
               </div>
             )}
 
-            {isLoading && files.length === 0 ? (
-              <div className="space-y-2.5">
-                {[0, 1, 2].map((i) => (
-                  <div
-                    key={i}
-                    className="h-20 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-[#191E29]"
-                  />
-                ))}
-              </div>
-            ) : hasDriveToken && !hasFolder && !allDriveMode && files.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-10 text-center dark:border-[#2C323E] dark:bg-[#151923]">
-                <FolderPlus className="h-8 w-8 text-slate-400" />
-                <h3 className="mt-3 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                  Google AI Studio klasörü bulunamadı
-                </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Klasörü oluşturabilir veya Tüm Drive’ı tarayabilirsiniz.
-                </p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onCreateFolder}
-                    className="min-h-[40px] rounded-xl bg-indigo-600 px-3.5 text-xs font-semibold text-white"
-                  >
-                    Klasör Oluştur
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onToggleAllDriveMode}
-                    className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 dark:border-[#2E3543] dark:bg-[#1C2029] dark:text-slate-200"
-                  >
-                    Tüm Drive’ı Tara
-                  </button>
+            <div className="mt-4">
+              {isLoading && totalCount === 0 ? (
+                <div className={viewMode === 'grid' ? 'grid grid-cols-2 gap-3 sm:grid-cols-3' : 'space-y-2'}>
+                  {[0, 1, 2].map((i) => (
+                    <div
+                      key={i}
+                      className="h-28 animate-pulse rounded-2xl bg-slate-200/70 dark:bg-[#191E29]"
+                    />
+                  ))}
                 </div>
-              </div>
-            ) : visibleFiles.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/90 bg-white/60 px-5 py-8 text-center dark:border-[#2A303B] dark:bg-[#141821]">
-                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                  {searchQuery || starredOnly
-                    ? 'Aramaya uyan Drive dosyası yok.'
-                    : 'Henüz kayıtlı AI Studio dosyası yok.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={onStartQuickChat}
-                  className="mt-3 min-h-[38px] rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2E3543] dark:bg-[#1C2029] dark:text-slate-200"
-                >
-                  Hızlı Gemini Sohbeti
-                </button>
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                {visibleFiles.map((file) => {
-                  const isSelected = file.id === selectedFileId;
-                  const applet = isDriveApplet(file);
-                  const dateStr = formatRelativeDate(file.modifiedTime);
-                  const sizeStr = formatByteSize(file.size);
-                  return (
-                    <li
-                      key={file.id}
-                      className={`flex items-stretch overflow-hidden rounded-2xl border bg-white transition-all dark:bg-[#151923] ${
-                        isSelected
-                          ? 'border-indigo-500 ring-1 ring-indigo-500/40'
-                          : 'border-slate-200/90 dark:border-[#242A37]'
-                      }`}
+              ) : totalCount === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300/90 bg-white/60 px-6 py-12 text-center dark:border-[#2A303B] dark:bg-[#141821]">
+                  <Sparkles className="h-8 w-8 text-indigo-500" />
+                  <h2 className="mt-3 font-display text-sm font-bold text-slate-900 dark:text-white">
+                    {searchQuery || starredOnly
+                      ? 'Aramaya uyan proje bulunamadı.'
+                      : 'Google hesabınızda henüz kayıtlı proje yok'}
+                  </h2>
+                  {!searchQuery && !starredOnly && (
+                    <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                      Google Drive’daki <span className="font-medium">.applet</span> dosyalarınız
+                      otomatik burada listelenir. Ayrıca Google AI Studio uygulamalarınızı
+                      buraya ekleyip hesabınızla eşitleyebilirsiniz.
+                    </p>
+                  )}
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onCreateNewProject}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-700"
                     >
-                      <button
-                        type="button"
-                        onClick={() => onSelectFile(file)}
-                        className="flex min-h-[64px] min-w-0 flex-1 flex-col justify-center px-3.5 py-2.5 text-left"
+                      <Plus className="h-4 w-4" />
+                      <span>Uygulama Ekle</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenInAppUrl(AI_STUDIO_APPS_URL, 'Google AI Studio — My apps')
+                      }
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#2C323E] dark:bg-[#1C2029] dark:text-slate-200"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>AI Studio’yu İçeride Aç</span>
+                    </button>
+                  </div>
+                </div>
+              ) : viewMode === 'grid' ? (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {visibleCustomApps.map((item) => {
+                    const color = resolveFileColor(
+                      item.customRecord.id,
+                      {[item.customRecord.id]: item.customRecord.colorId},
+                    );
+                    const dateStr = formatRelativeDate(item.updatedAt);
+                    return (
+                      <article
+                        key={item.key}
+                        className={`group relative flex min-h-[136px] flex-col overflow-hidden rounded-2xl border bg-white transition-all hover:border-indigo-400/60 dark:border-[#242A37] dark:bg-[#151923] dark:hover:border-indigo-400/50 ${color.cardClass}`}
                       >
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                            {file.name}
+                        <div className={`h-1.5 w-full shrink-0 ${color.topBar}`} />
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(item)}
+                          className="flex flex-1 flex-col justify-between p-3.5 text-left"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-600 dark:text-sky-400">
+                              <Sparkles className="h-3 w-3 shrink-0" />
+                              <span className="truncate">
+                                {item.customRecord.kind === 'prompt' ? 'Prompt' : 'AI Studio'}
+                              </span>
+                            </div>
+                            <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-slate-900 dark:text-white">
+                              {item.name}
+                            </h3>
+                            {item.description && (
+                              <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                                {item.description}
+                              </p>
+                            )}
+                          </div>
+                          <div className="mt-2.5 flex items-center justify-between gap-1 pr-7 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                            <span className="truncate">{dateStr || ''}</span>
+                            {item.liveUrl && (
+                              <Globe className="h-3 w-3 text-sky-500" aria-label="Canlı URL var" />
+                            )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={item.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
+                          onClick={() => onToggleProjectStar(item.customRecord)}
+                          className={`absolute right-1.5 bottom-1.5 flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 ${
+                            item.starred ? 'text-amber-500' : 'text-slate-400'
+                          }`}
+                        >
+                          <Star className="h-3.5 w-3.5" fill={item.starred ? 'currentColor' : 'none'} />
+                        </button>
+                      </article>
+                    );
+                  })}
+
+                  {visibleDriveApplets.map((file) => {
+                    const color = resolveFileColor(file.id, colorMap);
+                    const dateStr = formatRelativeDate(file.modifiedTime);
+                    return (
+                      <article
+                        key={`drive_${file.id}`}
+                        className={`group relative flex min-h-[136px] flex-col overflow-hidden rounded-2xl border bg-white transition-all hover:border-indigo-400/60 dark:border-[#242A37] dark:bg-[#151923] dark:hover:border-indigo-400/50 ${color.cardClass}`}
+                      >
+                        <div className={`h-1.5 w-full shrink-0 ${color.topBar}`} />
+                        <button
+                          type="button"
+                          onClick={() => onOpenDriveFile(file)}
+                          className="flex flex-1 flex-col justify-between p-3.5 text-left"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                              <HardDrive className="h-3 w-3 shrink-0" />
+                              <span className="truncate">Google Drive</span>
+                            </div>
+                            <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-slate-900 dark:text-white">
+                              {file.name}
+                            </h3>
+                          </div>
+                          <span className="mt-2.5 truncate pr-7 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                            {dateStr || ''}
                           </span>
-                          <span className="shrink-0 text-[11px] font-medium text-indigo-600 dark:text-sky-400">
-                            {applet ? 'Uygulama' : 'Prompt'}
-                          </span>
-                        </div>
-                        <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                          <span>{dateStr || 'Tarihsiz'}</span>
-                          {sizeStr && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{sizeStr}</span>
-                            </>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={file.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
+                          onClick={() => onToggleFileStar(file)}
+                          className={`absolute right-1.5 bottom-1.5 flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 ${
+                            file.starred ? 'text-amber-500' : 'text-slate-400'
+                          }`}
+                        >
+                          <Star className="h-3.5 w-3.5" fill={file.starred ? 'currentColor' : 'none'} />
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {visibleCustomApps.map((item) => {
+                    const dateStr = formatRelativeDate(item.updatedAt);
+                    return (
+                      <li
+                        key={item.key}
+                        className="flex items-stretch overflow-hidden rounded-2xl border border-slate-200/90 bg-white hover:border-indigo-400/60 dark:border-[#242A37] dark:bg-[#151923]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(item)}
+                          className="flex min-h-[68px] min-w-0 flex-1 flex-col justify-center px-4 py-2.5 text-left"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                              {item.name}
+                            </span>
+                            <span className="shrink-0 text-[11px] font-medium text-indigo-600 dark:text-sky-400">
+                              {item.customRecord.kind === 'prompt' ? 'Prompt' : 'AI Studio'}
+                            </span>
+                          </div>
+                          {item.description && (
+                            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                              {item.description}
+                            </p>
                           )}
-                        </p>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={file.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
-                        onClick={() => onToggleFileStar(file)}
-                        className={`flex min-w-[44px] shrink-0 items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 ${
-                          file.starred ? 'text-amber-500' : 'text-slate-400'
-                        }`}
+                          <p className="mt-1 text-[11px] text-slate-400 tabular-nums">{dateStr}</p>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={item.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
+                          onClick={() => onToggleProjectStar(item.customRecord)}
+                          className={`flex min-w-[44px] shrink-0 items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 ${
+                            item.starred ? 'text-amber-500' : 'text-slate-400'
+                          }`}
+                        >
+                          <Star className="h-4 w-4" fill={item.starred ? 'currentColor' : 'none'} />
+                        </button>
+                      </li>
+                    );
+                  })}
+
+                  {visibleDriveApplets.map((file) => {
+                    const dateStr = formatRelativeDate(file.modifiedTime);
+                    return (
+                      <li
+                        key={`drive_${file.id}`}
+                        className="flex items-stretch overflow-hidden rounded-2xl border border-slate-200/90 bg-white hover:border-indigo-400/60 dark:border-[#242A37] dark:bg-[#151923]"
                       >
-                        <Star
-                          className="h-4 w-4"
-                          fill={file.starred ? 'currentColor' : 'none'}
-                        />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenDriveFile(file)}
+                          className="flex min-h-[68px] min-w-0 flex-1 flex-col justify-center px-4 py-2.5 text-left"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                              {file.name}
+                            </span>
+                            <span className="shrink-0 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                              Google Drive
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-400 tabular-nums">{dateStr}</p>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={file.starred ? 'Yıldızı kaldır' : 'Yıldız ekle'}
+                          onClick={() => onToggleFileStar(file)}
+                          className={`flex min-w-[44px] shrink-0 items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 ${
+                            file.starred ? 'text-amber-500' : 'text-slate-400'
+                          }`}
+                        >
+                          <Star className="h-4 w-4" fill={file.starred ? 'currentColor' : 'none'} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           </>
         )}
       </div>
-
-      {/* Floating + Action Button */}
-      <button
-        type="button"
-        onClick={onCreateNewProject}
-        aria-label="Yeni proje ekle"
-        title="Yeni proje ekle"
-        className="absolute right-4 bottom-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 text-white shadow-lg transition-transform hover:scale-[1.03] hover:bg-indigo-700 active:scale-[0.97] dark:bg-indigo-500 dark:hover:bg-indigo-400"
-      >
-        <Plus className="h-6 w-6 stroke-[2.5]" />
-      </button>
     </div>
   );
 };

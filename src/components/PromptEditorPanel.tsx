@@ -68,6 +68,7 @@ interface PromptEditorPanelProps {
   onCreateNew: () => void;
   onStartQuickChat: () => void;
   onClearRunError: () => void;
+  onOpenInAppUrl: (url: string, title: string) => void;
 }
 
 type EditorSubTab = 'chat' | 'json';
@@ -98,6 +99,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
   onCreateNew,
   onStartQuickChat,
   onClearRunError,
+  onOpenInAppUrl,
 }) => {
   const [subTab, setSubTab] = useState<EditorSubTab>('chat');
   const [systemOpen, setSystemOpen] = useState(false);
@@ -187,8 +189,8 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
           Bir proje açın veya Gemini sohbeti başlatın
         </h2>
         <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-          Sol taraftan AI Studio ve GitHub projelerinize erişin ya da hemen yeni
-          bir ücretsiz Gemini sohbeti açın.
+          Uygulamalarım ve Geçmiş ekranlarından Google hesabınıza bağlı projelere
+          ve sohbetlere erişin ya da hemen yeni bir Gemini sohbeti açın.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -244,8 +246,9 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
           <button
             type="button"
             onClick={onBackToList}
-            aria-label="Listeye dön"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-700 hover:bg-black/5 lg:hidden dark:text-slate-200 dark:hover:bg-white/10"
+            aria-label="Geri dön"
+            title="Geri dön"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-700 hover:bg-black/5 dark:text-slate-200 dark:hover:bg-white/10"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -366,16 +369,17 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
                       </button>
                     </>
                   )}
-                  <a
-                    href={aiStudioUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setMenuOpen(false)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenInAppUrl(aiStudioUrl, draft.title || 'Google AI Studio');
+                    }}
                     className="flex min-h-[44px] w-full items-center gap-2.5 px-4 text-left text-sm text-slate-800 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-[#252B36]"
                   >
                     <ExternalLink className="h-4 w-4 text-slate-500" />
-                    <span>AI Studio’da aç</span>
-                  </a>
+                    <span>AI Studio’yu içeride aç</span>
+                  </button>
                   {file && (
                     <button
                       type="button"
@@ -697,17 +701,18 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
                               })
                               .map((src, i) => (
                                 <li key={`${src.url}_${i}`}>
-                                  <a
-                                    href={src.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-blue-700 underline-offset-2 hover:underline dark:text-sky-300"
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenInAppUrl(src.url, src.title || 'Kaynak')
+                                    }
+                                    className="inline-flex items-center gap-1 text-left text-blue-700 underline-offset-2 hover:underline dark:text-sky-300"
                                   >
                                     <span className="max-w-[190px] truncate">
                                       {src.title || src.url}
                                     </span>
                                     <ExternalLink className="h-3 w-3 shrink-0" />
-                                  </a>
+                                  </button>
                                 </li>
                               ))}
                           </ul>
@@ -916,6 +921,7 @@ export const PromptEditorPanel: React.FC<PromptEditorPanelProps> = ({
               file={file}
               draft={draft}
               onChange={onDraftChange}
+              onOpenInAppUrl={onOpenInAppUrl}
             />
           </div>
         </div>

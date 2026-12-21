@@ -14,12 +14,14 @@ interface RunSettingsPanelProps {
   file: DriveFileItem | null;
   draft: PromptDraftState;
   onChange: (patch: Partial<PromptDraftState>) => void;
+  onOpenInAppUrl: (url: string, title: string) => void;
 }
 
 export const RunSettingsPanel: React.FC<RunSettingsPanelProps> = ({
   file,
   draft,
   onChange,
+  onOpenInAppUrl,
 }) => {
   const activeRunMeta =
     FREE_RUN_MODELS.find((m) => m.id === draft.runModel) ?? FREE_RUN_MODELS[0];
@@ -155,27 +157,29 @@ export const RunSettingsPanel: React.FC<RunSettingsPanelProps> = ({
         sayımla limitin yenilenmesini bekler.
       </div>
 
-      {/* Direct external actions */}
+      {/* In-app external viewer actions */}
       <div className="space-y-2 border-t border-slate-200 pt-4 dark:border-[#222732]">
-        <a
-          href={aiStudioUrl}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={() =>
+            onOpenInAppUrl(aiStudioUrl, file?.name || 'Google AI Studio')
+          }
           className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >
-          <span>Google AI Studio’da Aç</span>
+          <span>AI Studio’yu İçeride Aç</span>
           <ExternalLink className="h-4 w-4" />
-        </a>
+        </button>
         {file?.webViewLink && (
-          <a
-            href={file.webViewLink}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={() =>
+              onOpenInAppUrl(file.webViewLink!, file.name || 'Google Drive')
+            }
             className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-[#2A303C] dark:text-slate-200 dark:hover:bg-[#1B202A]"
           >
             <span>Google Drive’da Görüntüle</span>
             <ExternalLink className="h-4 w-4" />
-          </a>
+          </button>
         )}
       </div>
     </div>

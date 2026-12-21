@@ -158,9 +158,25 @@ export function getRuntimePlatformLabel(): 'android' | 'ios' | 'web' {
   return 'web';
 }
 
+export const FIREBASE_AUTH_SETTINGS_URL =
+  'https://console.firebase.google.com/project/eco-proposal-s3x0l/authentication/settings';
+
+export function getCurrentAuthDomain(): string {
+  if (typeof window === 'undefined') return 'localhost';
+  return window.location.hostname || 'localhost';
+}
+
+export function getAuthErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err) {
+    return String((err as {code?: unknown}).code || '');
+  }
+  return '';
+}
+
 export const initAuth = (
   onAuthSuccess?: (user: User, driveToken: string | null) => void,
   onAuthSignedOut?: () => void,
+  onAuthError?: (err: unknown) => void,
 ) => {
   // Handle redirect completion if returning from an in-app/Capacitor redirect sign-in.
   void getRedirectResult(auth)
@@ -174,7 +190,12 @@ export const initAuth = (
       }
     })
     .catch((err) => {
-      console.info('Redirect giriş sonucu alınamadı:', err?.message || err);
+      const code = getAuthErrorCode(err);
+      if (code && code !== 'auth/no-current-user') {
+        onAuthError?.(err);
+      } else {
+        console.info('Redirect giriş sonucu alınamadı:', err?.message || err);
+      }
     });
 
   return onAuthStateChanged(auth, (user: User | null) => {
@@ -238,10 +259,7 @@ export const googleSignIn = async (): Promise<GoogleSignInOutcome | null> => {
 };
 
 export function describeAuthError(err: unknown): string {
-  const code =
-    err && typeof err === 'object' && 'code' in err
-      ? String((err as {code?: unknown}).code)
-      : '';
+  const code = getAuthErrorCode(err);
   const message = err instanceof Error ? err.message : String(err);
 
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -254,10 +272,11 @@ export function describeAuthError(err: unknown): string {
     return 'İnternet bağlantısı yok. Çevrimdışı modda projelerinize erişmeye devam edebilirsiniz.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'Bu alan adı Firebase Auth yetkili alan adları listesinde değil. Firebase konsolundan ekleyin.';
+    const host = getCurrentAuthDomain();
+    return `“${host}” alan adı Firebase Auth yetkili alan adları listesinde değil. Firebase Console → Authentication → Settings → Authorized domains bölümüne “${host}” ekleyin.`;
   }
   if (message.toLowerCase().includes('disallowed_useragent')) {
-    return 'Google, gömülü WebView üzerinden girişi engelledi. Projeleriniz cihazda çevrimdışı olarak saklanıyor.';
+    return 'Google, gömülü WebView üzerinden girişi kısıtladı. Uygulamayı Chrome/PWA üzerinden açabilir veya Android SHA-1 imzasını Firebase projesine ekleyebilirsiniz.';
   }
   return 'Giriş şu anda tamamlanamadı. Çevrimdışı modda devam edip bağlantı geldiğinde tekrar deneyebilirsiniz.';
 }

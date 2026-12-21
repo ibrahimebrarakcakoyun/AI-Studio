@@ -108,6 +108,9 @@ jobs:
             echo "Mevcut kalıcı android/app/debug.keystore kullanılıyor."
           fi
 
+          echo "Firebase Android uygulaması için SHA-1 parmak izi:"
+          keytool -list -v -keystore "$KEYSTORE_PATH" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+
       - name: Sürüm numarasını ve imza ayarını build.gradle içine uygula
         run: |
           node <<'EOF'
@@ -266,12 +269,430 @@ jobs:
               update_density xxxhdpi 192 432
 
               if [ -f android/app/src/main/res/values/ic_launcher_background.xml ]; then
-                sed -i 's|<color name="ic_launcher_background">.*</color>|<color name="ic_launcher_background">#0D0F12</color>|g' android/app/src/main/res/values/ic_launcher_background.xml
+                sed -i 's|<color name="ic_launcher_background">.*</color>|<color name="ic_launcher_background">#0D1117</color>|g' android/app/src/main/res/values/ic_launcher_background.xml
               fi
               echo "Android uygulama simgeleri başarıyla uygulandı."
             else
               echo "ImageMagick bulunamadı, varsayılan simgeler kullanılacak."
             fi
+          fi
+
+      - name: Bildirim ve navigasyon çubuğu (RenkNot tarzı) ayarlarını uygula
+        run: |
+          mkdir -p android/app/src/main/res/values android/app/src/main/res/values-night
+
+          cat > android/app/src/main/res/values/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="colorPrimary">#4F46E5</item>
+                  <item name="colorPrimaryDark">#FAF9F5</item>
+                  <item name="colorAccent">#4F46E5</item>
+                  <item name="android:windowBackground">#FAF9F5</item>
+                  <item name="android:statusBarColor">#FAF9F5</item>
+                  <item name="android:navigationBarColor">#FAF9F5</item>
+                  <item name="android:windowLightStatusBar">true</item>
+                  <item name="android:windowLightNavigationBar">true</item>
+                  <item name="android:fitsSystemWindows">true</item>
+              </style>
+
+              <style name="AppTheme.NoActionBar" parent="AppTheme">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+                  <item name="android:background">@drawable/splash</item>
+                  <item name="android:statusBarColor">#111317</item>
+                  <item name="android:navigationBarColor">#111317</item>
+              </style>
+          </resources>
+          XML
+
+          cat > android/app/src/main/res/values-night/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="colorPrimary">#6366F1</item>
+                  <item name="colorPrimaryDark">#111317</item>
+                  <item name="colorAccent">#6366F1</item>
+                  <item name="android:windowBackground">#111317</item>
+                  <item name="android:statusBarColor">#111317</item>
+                  <item name="android:navigationBarColor">#111317</item>
+                  <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:windowLightNavigationBar">false</item>
+                  <item name="android:fitsSystemWindows">true</item>
+              </style>
+
+              <style name="AppTheme.NoActionBar" parent="AppTheme">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+                  <item name="android:background">@drawable/splash</item>
+                  <item name="android:statusBarColor">#111317</item>
+                  <item name="android:navigationBarColor">#111317</item>
+              </style>
+          </resources>
+          XML
+
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
+          if [ -n "$MAIN_ACT" ]; then
+            PKG_LINE=$(grep -E '^package ' "$MAIN_ACT" | head -n 1)
+            cat > "$MAIN_ACT" <<JAVA
+          ${PKG_LINE}
+
+          import android.app.Dialog;
+          import android.content.Intent;
+          import android.content.res.Configuration;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.text.TextUtils;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.ViewGroup;
+          import android.view.Window;
+          import android.view.WindowManager;
+          import android.webkit.CookieManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              private boolean lastIsDark = true;
+              private String lastBarColor = "#111317";
+              private Dialog activeBrowserDialog = null;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  int nightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                  lastIsDark = (nightMode == Configuration.UI_MODE_NIGHT_YES);
+                  lastBarColor = lastIsDark ? "#111317" : "#FAF9F5";
+                  applySystemBars(lastIsDark, lastBarColor);
+
+                  WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                  if (webView != null) {
+                      webView.addJavascriptInterface(new SystemUIBridge(), "StudioCepSystemUI");
+                  }
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  applySystemBars(lastIsDark, lastBarColor);
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (activeBrowserDialog != null && activeBrowserDialog.isShowing()) {
+                      activeBrowserDialog.dismiss();
+                      activeBrowserDialog = null;
+                  }
+                  super.onDestroy();
+              }
+
+              private void applySystemBars(boolean isDark, String hexColor) {
+                  runOnUiThread(() -> {
+                      Window window = getWindow();
+                      WindowCompat.setDecorFitsSystemWindows(window, true);
+                      window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+                      window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+                      window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+
+                      int parsedColor;
+                      try {
+                          parsedColor = Color.parseColor(hexColor);
+                      } catch (IllegalArgumentException e) {
+                          parsedColor = Color.parseColor(isDark ? "#111317" : "#FAF9F5");
+                      }
+
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                          window.setStatusBarColor(parsedColor);
+                          window.setNavigationBarColor(parsedColor);
+                      }
+
+                      window.getDecorView().setBackgroundColor(parsedColor);
+
+                      WindowInsetsControllerCompat controller =
+                          WindowCompat.getInsetsController(window, window.getDecorView());
+                      if (controller != null) {
+                          controller.setAppearanceLightStatusBars(!isDark);
+                          controller.setAppearanceLightNavigationBars(!isDark);
+                      }
+                  });
+              }
+
+              private boolean isGoogleAuthHost(String url) {
+                  try {
+                      Uri uri = Uri.parse(url);
+                      String host = uri.getHost();
+                      if (host == null) return false;
+                      host = host.toLowerCase();
+                      return host.equals("aistudio.google.com")
+                          || host.endsWith(".aistudio.google.com")
+                          || host.equals("accounts.google.com")
+                          || host.equals("drive.google.com")
+                          || host.endsWith(".drive.google.com")
+                          || host.equals("docs.google.com")
+                          || host.equals("console.firebase.google.com")
+                          || host.equals("console.cloud.google.com")
+                          || host.equals("mail.google.com");
+                  } catch (Exception e) {
+                      return false;
+                  }
+              }
+
+              private boolean openCustomTab(String url, boolean isDark) {
+                  try {
+                      int barColor = Color.parseColor(isDark ? "#111317" : "#FAF9F5");
+                      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                      Bundle extras = new Bundle();
+                      extras.putBinder("android.support.customtabs.extra.SESSION", null);
+                      intent.putExtras(extras);
+                      intent.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", barColor);
+                      intent.putExtra("android.support.customtabs.extra.SECONDARY_TOOLBAR_COLOR", barColor);
+                      intent.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1);
+                      intent.putExtra("android.support.customtabs.extra.ENABLE_URLBAR_HIDING", true);
+                      intent.putExtra("android.support.customtabs.extra.EXIT_ANIMATION_BUNDLE", new Bundle());
+                      intent.setPackage("com.android.chrome");
+                      startActivity(intent);
+                      return true;
+                  } catch (Exception ignored) {
+                      try {
+                          Intent fallback = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                          Bundle extras = new Bundle();
+                          extras.putBinder("android.support.customtabs.extra.SESSION", null);
+                          fallback.putExtras(extras);
+                          fallback.putExtra(
+                              "android.support.customtabs.extra.TOOLBAR_COLOR",
+                              Color.parseColor(isDark ? "#111317" : "#FAF9F5")
+                          );
+                          fallback.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1);
+                          startActivity(fallback);
+                          return true;
+                      } catch (Exception e) {
+                          return false;
+                      }
+                  }
+              }
+
+              private int dp(int value) {
+                  return Math.round(TypedValue.applyDimension(
+                      TypedValue.COMPLEX_UNIT_DIP,
+                      value,
+                      getResources().getDisplayMetrics()
+                  ));
+              }
+
+              private void openInAppWebViewDialog(String url, String title, boolean isDark) {
+                  runOnUiThread(() -> {
+                      if (activeBrowserDialog != null && activeBrowserDialog.isShowing()) {
+                          activeBrowserDialog.dismiss();
+                      }
+
+                      int bgColor = Color.parseColor(isDark ? "#111317" : "#FAF9F5");
+                      int fgColor = Color.parseColor(isDark ? "#F3F4F6" : "#111827");
+                      int subColor = Color.parseColor(isDark ? "#9CA3AF" : "#6B7280");
+                      int dividerColor = Color.parseColor(isDark ? "#222732" : "#E5E7EB");
+
+                      Dialog dialog = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+                      Window w = dialog.getWindow();
+                      if (w != null) {
+                          WindowCompat.setDecorFitsSystemWindows(w, true);
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                              w.setStatusBarColor(bgColor);
+                              w.setNavigationBarColor(bgColor);
+                          }
+                          WindowInsetsControllerCompat ctrl =
+                              WindowCompat.getInsetsController(w, w.getDecorView());
+                          if (ctrl != null) {
+                              ctrl.setAppearanceLightStatusBars(!isDark);
+                              ctrl.setAppearanceLightNavigationBars(!isDark);
+                          }
+                      }
+
+                      LinearLayout root = new LinearLayout(this);
+                      root.setOrientation(LinearLayout.VERTICAL);
+                      root.setBackgroundColor(bgColor);
+
+                      LinearLayout bar = new LinearLayout(this);
+                      bar.setOrientation(LinearLayout.HORIZONTAL);
+                      bar.setGravity(Gravity.CENTER_VERTICAL);
+                      bar.setBackgroundColor(bgColor);
+                      bar.setPadding(dp(6), dp(6), dp(6), dp(6));
+
+                      WebView browser = new WebView(this);
+                      WebSettings ws = browser.getSettings();
+                      ws.setJavaScriptEnabled(true);
+                      ws.setDomStorageEnabled(true);
+                      ws.setDatabaseEnabled(true);
+                      ws.setUseWideViewPort(true);
+                      ws.setLoadWithOverviewMode(true);
+                      ws.setBuiltInZoomControls(true);
+                      ws.setDisplayZoomControls(false);
+                      CookieManager.getInstance().setAcceptCookie(true);
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                          CookieManager.getInstance().setAcceptThirdPartyCookies(browser, true);
+                      }
+
+                      Button backBtn = new Button(this);
+                      backBtn.setText("←");
+                      backBtn.setTextColor(fgColor);
+                      backBtn.setBackgroundColor(Color.TRANSPARENT);
+                      backBtn.setTextSize(18);
+                      backBtn.setOnClickListener(v -> {
+                          if (browser.canGoBack()) {
+                              browser.goBack();
+                          } else {
+                              dialog.dismiss();
+                          }
+                      });
+
+                      LinearLayout titleBox = new LinearLayout(this);
+                      titleBox.setOrientation(LinearLayout.VERTICAL);
+                      titleBox.setPadding(dp(4), 0, dp(4), 0);
+                      LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                          0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                      );
+
+                      TextView titleView = new TextView(this);
+                      titleView.setText((title != null && !title.isEmpty()) ? title : "Studio Cep");
+                      titleView.setTextColor(fgColor);
+                      titleView.setTextSize(14);
+                      titleView.setSingleLine(true);
+                      titleView.setEllipsize(TextUtils.TruncateAt.END);
+
+                      TextView hostView = new TextView(this);
+                      String host = Uri.parse(url).getHost();
+                      hostView.setText(host != null ? host : url);
+                      hostView.setTextColor(subColor);
+                      hostView.setTextSize(11);
+                      hostView.setSingleLine(true);
+                      hostView.setEllipsize(TextUtils.TruncateAt.END);
+
+                      titleBox.addView(titleView);
+                      titleBox.addView(hostView);
+
+                      Button reloadBtn = new Button(this);
+                      reloadBtn.setText("↻");
+                      reloadBtn.setTextColor(fgColor);
+                      reloadBtn.setBackgroundColor(Color.TRANSPARENT);
+                      reloadBtn.setTextSize(18);
+                      reloadBtn.setOnClickListener(v -> browser.reload());
+
+                      Button closeBtn = new Button(this);
+                      closeBtn.setText("✕");
+                      closeBtn.setTextColor(fgColor);
+                      closeBtn.setBackgroundColor(Color.TRANSPARENT);
+                      closeBtn.setTextSize(16);
+                      closeBtn.setOnClickListener(v -> dialog.dismiss());
+
+                      bar.addView(backBtn, new LinearLayout.LayoutParams(dp(44), dp(42)));
+                      bar.addView(titleBox, titleLp);
+                      bar.addView(reloadBtn, new LinearLayout.LayoutParams(dp(44), dp(42)));
+                      bar.addView(closeBtn, new LinearLayout.LayoutParams(dp(44), dp(42)));
+
+                      LinearLayout divider = new LinearLayout(this);
+                      divider.setBackgroundColor(dividerColor);
+
+                      browser.setWebViewClient(new WebViewClient() {
+                          @Override
+                          public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                              Uri target = request.getUrl();
+                              String scheme = target.getScheme() != null ? target.getScheme().toLowerCase() : "";
+                              if ("http".equals(scheme) || "https".equals(scheme)) {
+                                  if (isGoogleAuthHost(target.toString())) {
+                                      openCustomTab(target.toString(), isDark);
+                                      return true;
+                                  }
+                                  return false;
+                              }
+                              return true;
+                          }
+
+                          @Override
+                          public void onPageFinished(WebView view, String loadedUrl) {
+                              String pageTitle = view.getTitle();
+                              if (pageTitle != null && !pageTitle.isEmpty()) {
+                                  titleView.setText(pageTitle);
+                              }
+                              String loadedHost = Uri.parse(loadedUrl).getHost();
+                              if (loadedHost != null && !loadedHost.isEmpty()) {
+                                  hostView.setText(loadedHost);
+                              }
+                          }
+                      });
+
+                      browser.loadUrl(url);
+
+                      root.addView(bar, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                      ));
+                      root.addView(divider, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+                      ));
+                      root.addView(browser, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                      ));
+
+                      dialog.setContentView(root);
+                      dialog.setOnDismissListener(d -> {
+                          browser.destroy();
+                          if (activeBrowserDialog == dialog) {
+                              activeBrowserDialog = null;
+                          }
+                          applySystemBars(lastIsDark, lastBarColor);
+                      });
+                      activeBrowserDialog = dialog;
+                      dialog.show();
+                  });
+              }
+
+              private class SystemUIBridge {
+                  @JavascriptInterface
+                  public void setSystemBars(boolean isDark, String hexColor) {
+                      lastIsDark = isDark;
+                      lastBarColor = (hexColor != null && !hexColor.isEmpty())
+                          ? hexColor
+                          : (isDark ? "#111317" : "#FAF9F5");
+                      applySystemBars(lastIsDark, lastBarColor);
+                  }
+
+                  @JavascriptInterface
+                  public boolean openInAppUrl(String url, String title, boolean isDark) {
+                      if (url == null || url.isEmpty()) return false;
+                      Uri parsed = Uri.parse(url);
+                      String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase() : "";
+                      if (!"http".equals(scheme) && !"https".equals(scheme)) return false;
+
+                      if (isGoogleAuthHost(url)) {
+                          return openCustomTab(url, isDark);
+                      }
+                      openInAppWebViewDialog(url, title, isDark);
+                      return true;
+                  }
+              }
+          }
+          JAVA
+            echo "MainActivity.java bildirim/navigasyon çubuğu ve uygulama içi tarayıcı güncellendi: $MAIN_ACT"
+          fi
+
+          # Ensure AndroidManifest keeps keyboard resize behavior and handles rotation cleanly
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ] && ! grep -q 'windowSoftInputMode' "$MANIFEST"; then
+            sed -i 's/android:launchMode="singleTask"/android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/g' "$MANIFEST"
           fi
 
       - name: Web çıktısını Android projesine eşitle

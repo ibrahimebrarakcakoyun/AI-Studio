@@ -18,9 +18,14 @@ import {
 interface UpdateCardProps {
   update: UpdateCheckResult;
   onCheckNow: () => void;
+  onOpenInAppUrl?: (url: string, title: string) => void;
 }
 
-export const UpdateCard: React.FC<UpdateCardProps> = ({update, onCheckNow}) => {
+export const UpdateCard: React.FC<UpdateCardProps> = ({
+  update,
+  onCheckNow,
+  onOpenInAppUrl,
+}) => {
   const isChecking = update.state === 'checking';
   const hasUpdate = update.state === 'available';
   const apkSize = formatApkSize(update.apkSizeBytes);
@@ -110,30 +115,58 @@ export const UpdateCard: React.FC<UpdateCardProps> = ({update, onCheckNow}) => {
                   <Download className="h-4 w-4 shrink-0" />
                   <span>APK İndir</span>
                 </a>
-                <a
-                  href={update.releaseUrl || RELEASES_PAGE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-white/70 px-3 text-xs font-medium text-slate-800 transition-colors hover:bg-white dark:border-white/10 dark:bg-black/20 dark:text-amber-50"
-                >
-                  <span>Notlar</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                {onOpenInAppUrl ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenInAppUrl(
+                        update.releaseUrl || RELEASES_PAGE_URL,
+                        'Sürüm Notları',
+                      )
+                    }
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-white/70 px-3 text-xs font-medium text-slate-800 transition-colors hover:bg-white dark:border-white/10 dark:bg-black/20 dark:text-amber-50"
+                  >
+                    <span>Notlar</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </button>
+                ) : (
+                  <a
+                    href={update.releaseUrl || RELEASES_PAGE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-white/70 px-3 text-xs font-medium text-slate-800 transition-colors hover:bg-white dark:border-white/10 dark:bg-black/20 dark:text-amber-50"
+                  >
+                    <span>Notlar</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
               </div>
             </div>
           )}
 
-          {!hasUpdate && (
-            <a
-              href={RELEASES_PAGE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-slate-500 underline-offset-4 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
-            >
-              <span>GitHub Releases sayfasını aç</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
+          {!hasUpdate &&
+            (onOpenInAppUrl ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenInAppUrl(RELEASES_PAGE_URL, 'Sürüm Geçmişi')
+                }
+                className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-slate-500 underline-offset-4 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                <span>Sürüm geçmişini içeride gör</span>
+                <ExternalLink className="h-3 w-3" />
+              </button>
+            ) : (
+              <a
+                href={RELEASES_PAGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-slate-500 underline-offset-4 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                <span>GitHub Releases sayfasını aç</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            ))}
         </div>
       </div>
     </section>

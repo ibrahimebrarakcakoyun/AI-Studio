@@ -11,8 +11,13 @@ import {
 } from 'lucide-react';
 import {DriveFileItem, ThemeMode} from '../types/studio';
 import {UpdateCheckResult} from '../lib/appUpdater';
+import {
+  FIREBASE_AUTH_SETTINGS_URL,
+  getCurrentAuthDomain,
+} from '../lib/firebase';
 import {PWAInstallButton} from './PWAInstallButton';
 import {UpdateCard} from './UpdateCard';
+import {WebPwaUpdateCard} from './WebPwaUpdateCard';
 
 interface AccountPanelProps {
   user: User | null;
@@ -24,17 +29,22 @@ interface AccountPanelProps {
   isSyncing: boolean;
   lastSyncedAt: number | null;
   syncError: string | null;
+  authError: string | null;
+  authErrorCode: string | null;
   isSigningIn: boolean;
   theme: ThemeMode;
   updateInfo: UpdateCheckResult;
-  githubUsername: string;
-  onSaveGithubUsername: (username: string) => void;
   onSignIn: () => void;
   onReconnectDrive: () => void;
   onSyncNow: () => void;
   onCheckUpdate: () => void;
   onToggleTheme: () => void;
   onSignOut: () => void;
+  onCopyDomain: (domain: string) => void;
+  onClearAuthError: () => void;
+  onOpenSection: (section: 'apps' | 'drive') => void;
+  onOpenInAppUrl: (url: string, title: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 function formatSyncTime(ts: number | null): string {
@@ -55,18 +65,24 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
   isSyncing,
   lastSyncedAt,
   syncError,
+  authError,
+  authErrorCode,
   isSigningIn,
   theme,
   updateInfo,
-  githubUsername,
-  onSaveGithubUsername,
   onSignIn,
   onReconnectDrive,
   onSyncNow,
   onCheckUpdate,
   onToggleTheme,
   onSignOut,
+  onCopyDomain,
+  onClearAuthError,
+  onOpenSection,
+  onOpenInAppUrl,
+  onNotify,
 }) => {
+  const currentDomain = getCurrentAuthDomain();
   const syncLabel = !isOnline
     ? pendingSyncCount > 0
       ? `Çevrimdışı · ${pendingSyncCount} değişiklik bekliyor`
@@ -204,49 +220,86 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
                   {isSigningIn ? 'Bağlanıyor…' : 'Google ile Giriş Yap'}
                 </span>
               </button>
+
+              {authError && (
+                <div className="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/45 dark:text-amber-100">
+                  <p>{authError}</p>
+                  {authErrorCode === 'auth/unauthorized-domain' && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onCopyDomain(currentDomain)}
+                        className="min-h-[36px] rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700"
+                      >
+                        “{currentDomain}” Kopyala
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenInAppUrl(
+                            FIREBASE_AUTH_SETTINGS_URL,
+                            'Firebase Auth Ayarları',
+                          )
+                        }
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-400/60 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/30 dark:bg-black/30 dark:text-amber-100"
+                      >
+                        <span>Firebase Auth Ayarları</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClearAuthError}
+                    className="mt-2 text-[11px] font-medium underline opacity-80 hover:opacity-100"
+                  >
+                    Gizle
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
       </section>
 
-      {/* GitHub username source for automatic project feed */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#262B35] dark:bg-[#171A21]">
-        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-          GitHub Proje Kaynağı
-        </h3>
-        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          AI Studio’dan GitHub’a aktardığınız depolar burada otomatik listelenir.
-        </p>
-        <form
-          className="mt-3 flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const fd = new FormData(e.currentTarget);
-            const val = String(fd.get('ghUser') || '').trim();
-            if (val) onSaveGithubUsername(val);
-          }}
+      <section className="divide-y divide-slate-200/80 rounded-2xl border border-slate-200 bg-white dark:divide-[#242933] dark:border-[#262B35] dark:bg-[#171A21]">
+        <button
+          type="button"
+          onClick={() => onOpenSection('apps')}
+          className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
         >
-          <input
-            name="ghUser"
-            type="text"
-            key={githubUsername}
-            defaultValue={githubUsername}
-            placeholder="ibrahimebrarakcakoyun"
-            aria-label="GitHub kullanıcı adı"
-            className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-[#2C323E] dark:bg-[#0F1217] dark:text-white"
-          />
-          <button
-            type="submit"
-            className="min-h-[42px] shrink-0 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-          >
-            Kaydet
-          </button>
-        </form>
+          <span>Google AI Studio — Uygulamalarım</span>
+          <span className="text-xs font-semibold text-indigo-600 dark:text-sky-400">Aç</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenSection('drive')}
+          className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
+        >
+          <span>Google Drive &amp; Geçmiş</span>
+          <span className="text-xs font-semibold text-indigo-600 dark:text-sky-400">Aç</span>
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onOpenInAppUrl('https://aistudio.google.com/apps', 'Google AI Studio — My apps')
+          }
+          className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
+        >
+          <span>AI Studio web ekranını içeride aç</span>
+          <ExternalLink className="h-4 w-4 text-slate-400" />
+        </button>
       </section>
 
       <PWAInstallButton variant="card" />
 
-      <UpdateCard update={updateInfo} onCheckNow={onCheckUpdate} />
+      <UpdateCard
+        update={updateInfo}
+        onCheckNow={onCheckUpdate}
+        onOpenInAppUrl={onOpenInAppUrl}
+      />
+
+      <WebPwaUpdateCard onNotify={onNotify} />
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#262B35] dark:bg-[#171A21]">
         <div className="flex items-center justify-between gap-3">
@@ -276,36 +329,6 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
             )}
           </button>
         </div>
-      </section>
-
-      <section className="divide-y divide-slate-200/80 rounded-2xl border border-slate-200 bg-white dark:divide-[#242933] dark:border-[#262B35] dark:bg-[#171A21]">
-        <a
-          href="https://aistudio.google.com/apps"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex min-h-[52px] items-center justify-between px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
-        >
-          <span>Google AI Studio Apps (Projeler)</span>
-          <ExternalLink className="h-4 w-4 text-slate-400" />
-        </a>
-        <a
-          href={`https://github.com/${encodeURIComponent(githubUsername)}?tab=repositories`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex min-h-[52px] items-center justify-between px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
-        >
-          <span>GitHub Depolarım (@{githubUsername})</span>
-          <ExternalLink className="h-4 w-4 text-slate-400" />
-        </a>
-        <a
-          href={folder?.webViewLink || 'https://drive.google.com/drive/my-drive'}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex min-h-[52px] items-center justify-between px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1D222C]"
-        >
-          <span>Google Drive klasörünü aç</span>
-          <ExternalLink className="h-4 w-4 text-slate-400" />
-        </a>
       </section>
 
       {user && (

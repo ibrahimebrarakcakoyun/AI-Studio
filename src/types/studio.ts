@@ -86,7 +86,7 @@ export type FreeRunModelId =
 
 export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
 
-export type AppTab = 'prompts' | 'editor' | 'account';
+export type AppTab = 'prompts' | 'history' | 'editor' | 'account';
 export type ThemeMode = 'dark' | 'light';
 
 export const DRIVE_AI_STUDIO_FOLDER_NAME = 'Google AI Studio';

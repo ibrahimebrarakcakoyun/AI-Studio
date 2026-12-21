@@ -12,12 +12,12 @@ import {
 } from 'firebase/firestore';
 import {db, handleFirestoreError, OperationType} from './firebase';
 import {NoteColorId, normalizeColorId} from './noteColors';
-import {isSafeHttpUrl} from './githubProjects';
 
 export const AI_STUDIO_APPS_URL = 'https://aistudio.google.com/apps';
+export const AI_STUDIO_HISTORY_URL = 'https://aistudio.google.com/library';
 export const AI_STUDIO_NEW_CHAT_URL = 'https://aistudio.google.com/prompts/new_chat';
 
-export type ProjectKind = 'app' | 'prompt' | 'repo';
+export type ProjectKind = 'app' | 'prompt';
 
 export interface StudioProjectRecord {
   id: string;
@@ -37,6 +37,21 @@ export interface StudioProjectRecord {
 }
 
 const STORAGE_KEY = 'studio_cep_projects_v1';
+const LEGACY_SEEDED_IDS = new Set([
+  'aistudio_studio_cep',
+  'aistudio_renknot',
+  'aistudio_vakithava_android_auto',
+]);
+
+export function isSafeHttpUrl(raw?: string | null): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 function sanitizeId(raw: string): string {
   const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -61,21 +76,21 @@ export function loadLocalProjects(): StudioProjectRecord[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown[];
     if (!Array.isArray(parsed)) return [];
-    return parsed
+    const normalized = parsed
       .filter(
         (item): item is StudioProjectRecord =>
           Boolean(item) &&
           typeof item === 'object' &&
           typeof (item as StudioProjectRecord).id === 'string' &&
-          typeof (item as StudioProjectRecord).name === 'string',
+          typeof (item as StudioProjectRecord).name === 'string' &&
+          !LEGACY_SEEDED_IDS.has((item as StudioProjectRecord).id),
       )
       .map((item) => ({
         ...item,
         id: sanitizeId(item.id),
         name: item.name.slice(0, 120),
         description: String(item.description || '').slice(0, 600),
-        kind:
-          item.kind === 'prompt' || item.kind === 'repo' ? item.kind : 'app',
+        kind: item.kind === 'prompt' ? ('prompt' as ProjectKind) : ('app' as ProjectKind),
         aiStudioUrl: sanitizeOptionalUrl(item.aiStudioUrl),
         githubUrl: sanitizeOptionalUrl(item.githubUrl),
         githubFullName:
@@ -90,13 +105,16 @@ export function loadLocalProjects(): StudioProjectRecord[] {
           typeof item.updatedAtMs === 'number' ? item.updatedAtMs : Date.now(),
         createdAtMs:
           typeof item.createdAtMs === 'number' ? item.createdAtMs : Date.now(),
-        syncStatus:
-          item.syncStatus === 'synced' ||
-          item.syncStatus === 'pending_upsert' ||
-          item.syncStatus === 'pending_delete'
-            ? item.syncStatus
-            : 'local_only',
+        syncStatus: (item.syncStatus === 'synced' ||
+        item.syncStatus === 'pending_upsert' ||
+        item.syncStatus === 'pending_delete'
+          ? item.syncStatus
+          : 'local_only') as StudioProjectRecord['syncStatus'],
       }));
+    if (normalized.length !== parsed.length) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+    }
+    return normalized;
   } catch {
     return [];
   }
@@ -137,7 +155,7 @@ function toCloudPayload(uid: string, p: StudioProjectRecord): Record<string, unk
     ownerId: uid,
     name: (p.name.trim() || 'Yeni Proje').slice(0, 120),
     description: String(p.description || '').slice(0, 600),
-    kind: p.kind === 'prompt' || p.kind === 'repo' ? p.kind : 'app',
+    kind: p.kind === 'prompt' ? 'prompt' : 'app',
     colorId: normalizeColorId(p.colorId),
     starred: Boolean(p.starred),
   };
@@ -170,8 +188,7 @@ export async function fetchCloudProjects(uid: string): Promise<StudioProjectReco
         id: d.id,
         name: typeof data.name === 'string' ? data.name : 'Proje',
         description: typeof data.description === 'string' ? data.description : '',
-        kind:
-          data.kind === 'prompt' || data.kind === 'repo' ? data.kind : 'app',
+        kind: data.kind === 'prompt' ? 'prompt' : 'app',
         aiStudioUrl: sanitizeOptionalUrl(
           typeof data.aiStudioUrl === 'string' ? data.aiStudioUrl : undefined,
         ),

@@ -3,7 +3,22 @@
   "appName": "Studio Cep",
   "webDir": "dist",
   "bundledWebRuntime": false,
+  "backgroundColor": "#111317",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "allowNavigation": [
+      "eco-proposal-s3x0l.firebaseapp.com",
+      "accounts.google.com",
+      "*.google.com",
+      "*.googleapis.com",
+      "*.gstatic.com"
+    ]
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": false,
+      "backgroundColor": "#111317",
+      "style": "DARK"
+    }
   }
 }

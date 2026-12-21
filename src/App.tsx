@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {User} from 'firebase/auth';
 import {
+  History,
   LayoutGrid,
   Moon,
   Sparkles,
@@ -11,10 +12,17 @@ import {
 import {
   clearAccessToken,
   describeAuthError,
+  getAuthErrorCode,
   googleSignIn,
   initAuth,
   logout,
 } from './lib/firebase';
+import {syncAndroidSystemBars} from './lib/systemBars';
+import {
+  InAppViewerTarget,
+  tryOpenNativeInAppUrl,
+} from './lib/inAppBrowser';
+import {InAppViewerModal} from './components/InAppViewerModal';
 import {
   deleteCloudNote,
   fetchCloudNotes,
@@ -65,7 +73,8 @@ import {
 } from './types/studio';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import {ErrorBoundary} from './components/ErrorBoundary';
-import {PromptListPanel, ProjectsSourceTab} from './components/PromptListPanel';
+import {PromptListPanel} from './components/PromptListPanel';
+import {HistoryScreen} from './components/HistoryScreen';
 import {PromptEditorPanel} from './components/PromptEditorPanel';
 import {RunSettingsPanel} from './components/RunSettingsPanel';
 import {AccountPanel} from './components/AccountPanel';
@@ -79,18 +88,12 @@ import {ConfirmDialog} from './components/ConfirmDialog';
 import {UpdateBanner} from './components/UpdateBanner';
 import {UpdateCheckResult, checkForAppUpdate} from './lib/appUpdater';
 import {
-  GitHubRepoItem,
-  fetchGitHubRepos,
-  loadCachedGitHubRepos,
-  loadGitHubUsername,
-  saveGitHubUsername,
-} from './lib/githubProjects';
-import {
   AI_STUDIO_APPS_URL,
   StudioProjectRecord,
   createProjectId,
   deleteCloudProject,
   fetchCloudProjects,
+  isSafeHttpUrl,
   loadLocalProjects,
   removeLocalProject,
   saveLocalProjects,
@@ -208,14 +211,9 @@ function StudioApp() {
   // UI feedback / dialogs
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
-  const [sourceTab, setSourceTab] = useState<ProjectsSourceTab>('projects');
-  const [githubUsername, setGithubUsername] = useState<string>(() => loadGitHubUsername());
-  const [githubRepos, setGithubRepos] = useState<GitHubRepoItem[]>(() => {
-    const cached = loadCachedGitHubRepos();
-    return cached?.repos ?? [];
-  });
-  const [isLoadingRepos, setIsLoadingRepos] = useState(false);
-  const [reposError, setReposError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
+  const [editorReturnTab, setEditorReturnTab] = useState<'prompts' | 'history'>('prompts');
   const [customProjects, setCustomProjects] = useState<StudioProjectRecord[]>(() =>
     loadLocalProjects(),
   );
@@ -231,6 +229,7 @@ function StudioApp() {
   const [selectedProject, setSelectedProject] = useState<UnifiedProjectView | null>(null);
   const [confirmState, setConfirmState] = useState<PendingConfirmation | null>(null);
   const [isConfirmBusy, setIsConfirmBusy] = useState(false);
+  const [inAppTarget, setInAppTarget] = useState<InAppViewerTarget | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult>({
     state: 'idle',
@@ -246,6 +245,53 @@ function StudioApp() {
     }, 2600);
   }, []);
 
+  const handleOpenInAppUrl = useCallback(
+    (url: string, title: string) => {
+      if (!isSafeHttpUrl(url)) {
+        showToast('Geçersiz bağlantı.');
+        return;
+      }
+      if (tryOpenNativeInAppUrl(url, title, themeRef.current === 'dark')) {
+        return;
+      }
+      setInAppTarget({url, title});
+    },
+    [showToast],
+  );
+
+  const handleCopyText = useCallback(
+    (text: string, label?: string) => {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => showToast(label || `“${text}” panoya kopyalandı.`))
+          .catch(() => showToast(text));
+      } else {
+        showToast(text);
+      }
+    },
+    [showToast],
+  );
+
+  const handleOpenGeminiForProject = useCallback((projectName: string) => {
+    abortRef.current?.abort();
+    setIsStreaming(false);
+    setStreamingText('');
+    setStreamingThought('');
+    setRunError(null);
+    setSelectedFile(null);
+    setOriginalJson(null);
+    setDraft({
+      ...makeEmptyQuickDraft(),
+      title: `${projectName} — Sohbet`,
+      systemInstruction: `Kullanıcı "${projectName}" adlı Google AI Studio uygulaması üzerinde çalışıyor. Kısa, net ve uygulamaya yönelik yardımcı ol.`,
+    });
+    setIsDirty(false);
+    setSelectedProject(null);
+    setEditorReturnTab('prompts');
+    setMobileTab('editor');
+  }, []);
+
   // Countdown timer when free-tier rate limit hits
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -255,7 +301,7 @@ function StudioApp() {
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
 
-  // Apply Tailwind v4 dark class & meta theme-color
+  // Apply Tailwind v4 dark class & sync Android status/navigation bars (RenkNot style)
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -268,10 +314,7 @@ function StudioApp() {
     } catch {
       // ignore storage errors
     }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute('content', theme === 'dark' ? '#111317' : '#FAF9F5');
-    }
+    syncAndroidSystemBars(theme === 'dark');
   }, [theme]);
 
   useEffect(() => {
@@ -281,39 +324,6 @@ function StudioApp() {
       // ignore storage errors
     }
   }, [viewMode]);
-
-  const loadGithubProjects = useCallback(
-    async (targetUser: string) => {
-      if (!isOnline) return;
-      setIsLoadingRepos(true);
-      setReposError(null);
-      try {
-        const list = await fetchGitHubRepos(targetUser);
-        setGithubRepos(list);
-      } catch (err) {
-        setReposError(
-          err instanceof Error ? err.message : 'GitHub projeleri yüklenemedi.',
-        );
-      } finally {
-        setIsLoadingRepos(false);
-      }
-    },
-    [isOnline],
-  );
-
-  useEffect(() => {
-    void loadGithubProjects(githubUsername);
-  }, [githubUsername, loadGithubProjects]);
-
-  const handleSaveGithubUsername = useCallback(
-    (raw: string) => {
-      const saved = saveGitHubUsername(raw);
-      setGithubUsername(saved);
-      showToast(`GitHub kaynağı @${saved} olarak güncellendi.`);
-      void loadGithubProjects(saved);
-    },
-    [loadGithubProjects, showToast],
-  );
 
   const handleSaveCustomProject = async (
     values: ProjectFormValues,
@@ -330,11 +340,11 @@ function StudioApp() {
         name: values.name,
         description: values.description,
         kind: values.kind,
-        aiStudioUrl: values.aiStudioUrl || undefined,
-        githubUrl: values.githubUrl || undefined,
-        githubFullName: values.githubFullName || undefined,
+        aiStudioUrl: values.aiStudioUrl || AI_STUDIO_APPS_URL,
+        githubUrl: prev?.githubUrl,
+        githubFullName: prev?.githubFullName,
         liveUrl: values.liveUrl || undefined,
-        apkUrl: values.apkUrl || undefined,
+        apkUrl: prev?.apkUrl,
         colorId: values.colorId,
         starred: prev?.starred ?? false,
         createdAtMs: prev?.createdAtMs ?? now,
@@ -393,8 +403,8 @@ function StudioApp() {
 
   const requestDeleteCustomProject = (record: StudioProjectRecord) => {
     setConfirmState({
-      title: 'Proje kaldırılsın mı?',
-      description: `“${record.name}” proje kısayolu kaldırılacak (GitHub veya AI Studio’daki asıl uygulama silinmez).`,
+      title: 'Uygulama kaldırılsın mı?',
+      description: `“${record.name}” kısayolu kaldırılacak (Google AI Studio’daki asıl uygulama silinmez).`,
       confirmLabel: 'Kaldır',
       tone: 'danger',
       action: async () => {
@@ -602,10 +612,18 @@ function StudioApp() {
       (signedInUser, accessToken) => {
         setUser(signedInUser);
         setToken(accessToken);
+        setAuthError(null);
+        setAuthErrorCode(null);
       },
       () => {
         setUser(null);
         setToken(null);
+      },
+      (err) => {
+        const msg = describeAuthError(err);
+        const code = getAuthErrorCode(err);
+        setAuthError(msg);
+        setAuthErrorCode(code || null);
       },
     );
     return unsubscribe;
@@ -667,6 +685,8 @@ function StudioApp() {
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
+    setAuthError(null);
+    setAuthErrorCode(null);
     try {
       const result = await googleSignIn();
       if (result) {
@@ -678,7 +698,11 @@ function StudioApp() {
         }
       }
     } catch (err) {
-      showToast(describeAuthError(err));
+      const msg = describeAuthError(err);
+      const code = getAuthErrorCode(err);
+      setAuthError(msg);
+      setAuthErrorCode(code || null);
+      showToast(code === 'auth/unauthorized-domain' ? 'Alan adı yetkili değil. Hesap sekmesinde detayları açın.' : msg);
     } finally {
       setIsSigningIn(false);
     }
@@ -696,17 +720,20 @@ function StudioApp() {
     setOriginalJson(null);
     setLastSyncedAt(null);
     setSyncError(null);
-    showToast('Çıkış yapıldı. Yerel projeleriniz cihazda korundu.');
+    setEditorReturnTab('prompts');
+    setMobileTab('prompts');
+    showToast('Çıkış yapıldı. Yerel sohbetleriniz cihazda korundu.');
   };
 
   const openPromptFile = useCallback(
-    async (file: DriveFileItem) => {
+    async (file: DriveFileItem, returnTo: 'prompts' | 'history' = 'history') => {
       abortRef.current?.abort();
       setIsStreaming(false);
       setStreamingText('');
       setStreamingThought('');
       setRunError(null);
       setSelectedFile(file);
+      setEditorReturnTab(returnTo);
       setMobileTab('editor');
       setIsLoadingPrompt(true);
       setPromptError(null);
@@ -787,6 +814,7 @@ function StudioApp() {
     setOriginalJson(null);
     setDraft(makeEmptyQuickDraft());
     setIsDirty(false);
+    setEditorReturnTab(mobileTab === 'history' ? 'history' : 'prompts');
     setMobileTab('editor');
   };
 
@@ -1248,7 +1276,7 @@ function StudioApp() {
           setDraft(makeEmptyQuickDraft());
           setOriginalJson(null);
           setIsDirty(false);
-          setMobileTab('prompts');
+          setMobileTab(editorReturnTab);
           showToast('Silindi.');
         },
       });
@@ -1269,7 +1297,7 @@ function StudioApp() {
           setDraft(makeEmptyQuickDraft());
           setOriginalJson(null);
           setIsDirty(false);
-          setMobileTab('prompts');
+          setMobileTab(editorReturnTab);
           showToast('Çöp kutusuna taşındı.');
         } catch (err) {
           if (err instanceof DriveAuthError) {
@@ -1479,52 +1507,59 @@ function StudioApp() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#FAF9F5] text-slate-900 dark:bg-[#111317] dark:text-[#F3F4F6]">
-      {/* Compact Top App Bar (48px — aggregate mobile sticky height 108px <= 15%) */}
-      <header className="pt-safe z-30 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-[#FAF9F5]/95 px-4 backdrop-blur-md dark:border-[#222732] dark:bg-[#14171D]/95">
-        <div className="flex shrink-0 items-center gap-2">
-          <img
-            src="/pwa-192x192.png"
-            alt=""
-            width={26}
-            height={26}
-            referrerPolicy="no-referrer"
-            className="h-[26px] w-[26px] rounded-lg object-cover ring-1 ring-slate-200/80 dark:ring-white/10"
-          />
-          <span className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0">
-            Studio Cep
-          </span>
-        </div>
+      {/* Non-overlapping Top App Bar with full portrait & landscape safe-area insets */}
+      <header className="pt-safe pl-safe pr-safe z-30 shrink-0 border-b border-slate-200/80 bg-[#FAF9F5] dark:border-[#222732] dark:bg-[#111317]">
+        <div className="flex h-12 items-center justify-between gap-4 px-4">
+          <div className="flex shrink-0 items-center gap-2">
+            <img
+              src="/pwa-192x192.png"
+              alt=""
+              width={26}
+              height={26}
+              referrerPolicy="no-referrer"
+              className="h-[26px] w-[26px] rounded-lg object-cover ring-1 ring-slate-200/80 dark:ring-white/10"
+            />
+            <span className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0">
+              Studio Cep
+            </span>
+          </div>
 
         <nav className="hidden items-center gap-6 text-sm font-medium text-slate-500 lg:flex dark:text-slate-400">
           <button
             type="button"
+            onClick={() => setMobileTab('prompts')}
+            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
+              mobileTab === 'prompts' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
+            }`}
+          >
+            Uygulamalarım
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab('history')}
+            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
+              mobileTab === 'history' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
+            }`}
+          >
+            Geçmiş
+          </button>
+          <button
+            type="button"
             onClick={handleStartQuickChat}
-            className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white"
+            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
+              mobileTab === 'editor' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
+            }`}
           >
             Yeni Sohbet
           </button>
-          <a
-            href={AI_STUDIO_APPS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white"
-          >
-            AI Studio Apps
-          </a>
-          <a
-            href={`https://github.com/${encodeURIComponent(githubUsername)}?tab=repositories`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white"
-          >
-            GitHub
-          </a>
           <button
             type="button"
             onClick={() => setMobileTab(mobileTab === 'account' ? 'prompts' : 'account')}
-            className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white"
+            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-slate-900 hover:underline dark:hover:text-white ${
+              mobileTab === 'account' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
+            }`}
           >
-            {mobileTab === 'account' ? 'Projeler' : 'Hesap'}
+            Hesap
           </button>
         </nav>
 
@@ -1560,6 +1595,7 @@ function StudioApp() {
             )}
           </button>
         </div>
+        </div>
       </header>
 
       {/* Dismissible launch update banner */}
@@ -1570,25 +1606,25 @@ function StudioApp() {
         />
       )}
 
-      {/* Main Content Area */}
-      <main className="relative flex min-h-0 flex-1 overflow-hidden pb-[60px] lg:pb-0">
+      {/* Main Content Area (safe-area aware for Android 3-button nav bar in landscape/portrait) */}
+      <main className="pl-safe pr-safe relative flex min-h-0 flex-1 overflow-hidden pb-[calc(60px+env(safe-area-inset-bottom,0px))] lg:pb-0">
         {mobileTab === 'account' ? (
           <div className="studio-scroll flex-1 overflow-y-auto">
             <AccountPanel
               user={user}
               folder={folder}
               hasDriveToken={Boolean(token)}
-              promptCount={customProjects.length + githubRepos.length}
+              promptCount={combinedFiles.length + (user ? customProjects.length : 0)}
               pendingSyncCount={pendingSyncCount}
               isOnline={isOnline}
               isSyncing={isSyncing}
               lastSyncedAt={lastSyncedAt}
               syncError={syncError}
+              authError={authError}
+              authErrorCode={authErrorCode}
               isSigningIn={isSigningIn}
               theme={theme}
               updateInfo={updateInfo}
-              githubUsername={githubUsername}
-              onSaveGithubUsername={handleSaveGithubUsername}
               onSignIn={handleSignIn}
               onReconnectDrive={handleSignIn}
               onSyncNow={() => {
@@ -1605,76 +1641,92 @@ function StudioApp() {
                 })
               }
               onSignOut={handleSignOut}
+              onCopyDomain={(domain) => handleCopyText(domain)}
+              onClearAuthError={() => {
+                setAuthError(null);
+                setAuthErrorCode(null);
+              }}
+              onOpenSection={(section) => {
+                setMobileTab(section === 'drive' ? 'history' : 'prompts');
+              }}
+              onOpenInAppUrl={handleOpenInAppUrl}
+              onNotify={showToast}
+            />
+          </div>
+        ) : mobileTab === 'prompts' ? (
+          <div className="flex h-full w-full flex-col bg-[#FAF9F5] dark:bg-[#111317]">
+            <PromptListPanel
+              isSignedIn={Boolean(user)}
+              isSigningIn={isSigningIn}
+              userEmail={user?.email ?? null}
+              hasDriveToken={Boolean(token)}
+              customProjects={customProjects}
+              driveFiles={combinedFiles}
+              starredOnly={starredOnly}
+              searchQuery={searchQuery}
+              viewMode={viewMode}
+              colorMap={colorMap}
+              isLoading={isLoadingFiles}
+              error={filesError}
+              onSearchChange={setSearchQuery}
+              onToggleViewMode={() =>
+                setViewMode((m) => {
+                  const next = m === 'grid' ? 'list' : 'grid';
+                  if (user && isOnline) {
+                    void saveCloudPreferences(user.uid, theme, next).catch(() => {});
+                  }
+                  return next;
+                })
+              }
+              onToggleStarredOnly={() => setStarredOnly((v) => !v)}
+              onOpenProject={setSelectedProject}
+              onOpenDriveFile={(file) => void openPromptFile(file, 'prompts')}
+              onToggleProjectStar={handleToggleProjectStar}
+              onToggleFileStar={requestToggleStar}
+              onRefresh={() => {
+                if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
+                if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
+              }}
+              onConnectGoogle={handleSignIn}
+              onCreateNewProject={() => {
+                setEditingProject(null);
+                setProjectInitialValues(null);
+                setProjectModalOpen(true);
+              }}
+              onOpenInAppUrl={handleOpenInAppUrl}
+            />
+          </div>
+        ) : mobileTab === 'history' ? (
+          <div className="flex h-full w-full flex-col bg-[#FAF9F5] dark:bg-[#111317]">
+            <HistoryScreen
+              files={combinedFiles}
+              isSignedIn={Boolean(user)}
+              hasDriveToken={Boolean(token)}
+              hasFolder={Boolean(folder)}
+              folderName={folder?.name ?? null}
+              allDriveMode={allDriveMode}
+              starredOnly={starredOnly}
+              searchQuery={searchQuery}
+              isLoading={isLoadingFiles}
+              error={filesError}
+              onSearchChange={setSearchQuery}
+              onToggleStarredOnly={() => setStarredOnly((v) => !v)}
+              onToggleAllDriveMode={() => setAllDriveMode((v) => !v)}
+              onRefresh={() => {
+                if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
+                if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
+              }}
+              onConnectGoogle={handleSignIn}
+              onCreateFolder={handleCreateFolder}
+              onSelectChat={(file) => void openPromptFile(file, 'history')}
+              onToggleFileStar={requestToggleStar}
+              onStartNewChat={handleStartQuickChat}
             />
           </div>
         ) : (
           <div className="flex h-full w-full">
-            {/* Left Sidebar: AI Studio Projects & GitHub Hub + Drive */}
-            <aside
-              className={`${
-                mobileTab === 'prompts' ? 'flex' : 'hidden'
-              } h-full w-full flex-col border-slate-200/80 bg-[#FAF9F5] lg:flex lg:w-[340px] lg:shrink-0 lg:border-r dark:border-[#222732] dark:bg-[#111317]`}
-            >
-              <PromptListPanel
-                sourceTab={sourceTab}
-                customProjects={customProjects}
-                githubRepos={githubRepos}
-                githubUsername={githubUsername}
-                isLoadingRepos={isLoadingRepos}
-                reposError={reposError}
-                files={combinedFiles}
-                selectedFileId={selectedFile?.id ?? null}
-                folderName={folder?.name ?? null}
-                hasFolder={Boolean(folder)}
-                hasDriveToken={Boolean(token)}
-                allDriveMode={allDriveMode}
-                starredOnly={starredOnly}
-                searchQuery={searchQuery}
-                viewMode={viewMode}
-                colorMap={colorMap}
-                isLoading={isLoadingFiles}
-                error={filesError}
-                onChangeSourceTab={setSourceTab}
-                onSearchChange={setSearchQuery}
-                onToggleViewMode={() =>
-                  setViewMode((m) => {
-                    const next = m === 'grid' ? 'list' : 'grid';
-                    if (user && isOnline) {
-                      void saveCloudPreferences(user.uid, theme, next).catch(() => {});
-                    }
-                    return next;
-                  })
-                }
-                onToggleStarredOnly={() => setStarredOnly((v) => !v)}
-                onToggleAllDriveMode={() => setAllDriveMode((v) => !v)}
-                onSelectFile={openPromptFile}
-                onOpenProject={setSelectedProject}
-                onToggleProjectStar={handleToggleProjectStar}
-                onRefresh={() => {
-                  if (sourceTab === 'projects') {
-                    void loadGithubProjects(githubUsername);
-                  }
-                  if (token && isOnline) void loadDriveLibrary(token, allDriveMode);
-                  if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
-                }}
-                onConnectDrive={handleSignIn}
-                onCreateNewProject={() => {
-                  setEditingProject(null);
-                  setProjectInitialValues(null);
-                  setProjectModalOpen(true);
-                }}
-                onStartQuickChat={handleStartQuickChat}
-                onCreateFolder={handleCreateFolder}
-                onToggleFileStar={requestToggleStar}
-              />
-            </aside>
-
-            {/* Center Panel: Soft-tinted Note & Live Gemini Runner */}
-            <section
-              className={`${
-                mobileTab === 'editor' ? 'flex' : 'hidden'
-              } h-full min-w-0 flex-1 flex-col bg-[#FAF9F5] lg:flex dark:bg-[#111317]`}
-            >
+            {/* Dedicated full-screen chat / prompt detail page */}
+            <section className="flex h-full min-w-0 flex-1 flex-col bg-[#FAF9F5] dark:bg-[#111317]">
               <PromptEditorPanel
                 file={selectedFile}
                 draft={draft}
@@ -1690,7 +1742,7 @@ function StudioApp() {
                 error={promptError}
                 onDraftChange={handleDraftChange}
                 onPickColor={handlePickColor}
-                onBackToList={() => setMobileTab('prompts')}
+                onBackToList={() => setMobileTab(editorReturnTab)}
                 onRunPrompt={handleRunPrompt}
                 onStopStream={handleStopStream}
                 onSave={requestSavePrompt}
@@ -1705,6 +1757,7 @@ function StudioApp() {
                 }}
                 onStartQuickChat={handleStartQuickChat}
                 onClearRunError={() => setRunError(null)}
+                onOpenInAppUrl={handleOpenInAppUrl}
               />
             </section>
 
@@ -1718,6 +1771,7 @@ function StudioApp() {
                   file={selectedFile}
                   draft={draft}
                   onChange={handleDraftChange}
+                  onOpenInAppUrl={handleOpenInAppUrl}
                 />
               </aside>
             )}
@@ -1725,40 +1779,43 @@ function StudioApp() {
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Tab Bar (60px) */}
+      {/* Mobile Fixed Bottom Tab Bar with full safe-area insets */}
       <nav
         aria-label="Ana sekmeler"
-        className="pb-safe fixed right-0 bottom-0 left-0 z-40 grid h-[60px] grid-cols-3 items-center border-t border-slate-200/80 bg-[#FAF9F5]/95 backdrop-blur-md lg:hidden dark:border-[#222732] dark:bg-[#14171D]/95"
+        className="pb-safe pl-safe pr-safe fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200/80 bg-[#FAF9F5] lg:hidden dark:border-[#222732] dark:bg-[#111317]"
       >
-        {[
-          {id: 'prompts' as const, label: 'Projeler', Icon: LayoutGrid},
-          {id: 'editor' as const, label: 'Gemini', Icon: Sparkles},
-          {id: 'account' as const, label: 'Hesap', Icon: UserIcon},
-        ].map(({id, label, Icon}) => {
-          const active = mobileTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setMobileTab(id)}
-              className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-colors ${
-                active
-                  ? 'text-indigo-600 dark:text-sky-400'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              <Icon className="h-5 w-5" />
-              <span className="text-[11px] font-semibold tracking-tight">
-                {label}
-              </span>
-            </button>
-          );
-        })}
+        <div className="grid h-[60px] grid-cols-4 items-center">
+          {[
+            {id: 'prompts' as const, label: 'Uygulamalarım', Icon: LayoutGrid},
+            {id: 'history' as const, label: 'Geçmiş', Icon: History},
+            {id: 'editor' as const, label: 'Gemini', Icon: Sparkles},
+            {id: 'account' as const, label: 'Hesap', Icon: UserIcon},
+          ].map(({id, label, Icon}) => {
+            const active = mobileTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMobileTab(id)}
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active
+                    ? 'text-indigo-600 dark:text-sky-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+                <span className="text-[11px] font-semibold tracking-tight">
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {/* Offline Banner */}
       {!isOnline && (
-        <div className="fixed bottom-[72px] left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-medium text-white shadow-lg lg:bottom-4">
+        <div className="fixed bottom-[calc(72px+env(safe-area-inset-bottom,0px))] left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-medium text-white shadow-lg lg:bottom-4">
           <WifiOff className="h-4 w-4" />
           <span>Çevrimdışı — İnternet bağlantısı bekleniyor.</span>
         </div>
@@ -1768,7 +1825,7 @@ function StudioApp() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-[72px] left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium whitespace-nowrap text-white shadow-lg lg:bottom-6 dark:bg-slate-100 dark:text-slate-900"
+          className="fixed bottom-[calc(72px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-center text-xs font-medium text-white shadow-lg lg:bottom-6 dark:bg-slate-100 dark:text-slate-900"
         >
           {toast}
         </div>
@@ -1794,6 +1851,7 @@ function StudioApp() {
           }
         }}
         onSave={(values, existingId) => void handleSaveCustomProject(values, existingId)}
+        onOpenInAppUrl={handleOpenInAppUrl}
       />
 
       <ProjectDetailModal
@@ -1807,20 +1865,18 @@ function StudioApp() {
         }}
         onDeleteCustom={requestDeleteCustomProject}
         onToggleStarCustom={handleToggleProjectStar}
-        onAttachLinksToRepo={(repo) => {
-          setSelectedProject(null);
-          setEditingProject(null);
-          setProjectInitialValues({
-            name: repo.name,
-            description: repo.description,
-            kind: 'app',
-            githubUrl: repo.htmlUrl,
-            githubFullName: repo.fullName,
-            liveUrl: repo.homepage || '',
-            colorId: 'sky',
-          });
-          setProjectModalOpen(true);
+        onOpenInAppUrl={handleOpenInAppUrl}
+        onOpenGeminiForProject={handleOpenGeminiForProject}
+      />
+
+      <InAppViewerModal
+        target={inAppTarget}
+        onClose={() => setInAppTarget(null)}
+        onGoToDrive={() => {
+          setMobileTab('history');
         }}
+        onStartGemini={handleStartQuickChat}
+        onCopyUrl={(url) => handleCopyText(url, 'Bağlantı panoya kopyalandı.')}
       />
 
       <ConfirmDialog

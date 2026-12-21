@@ -3,7 +3,7 @@ import {Download, Share2, Smartphone, X} from 'lucide-react';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
-  variant?: 'inline' | 'card';
+  variant?: 'inline' | 'card' | 'row';
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
@@ -13,6 +13,25 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const [showGuide, setShowGuide] = useState(false);
 
   if (isInstalled) {
+    if (variant === 'row') {
+      return (
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+              <Smartphone className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                Cihazda Kurulu
+              </p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                Uygulama modunda çalışıyor
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
     if (variant === 'card') {
       return (
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-[#252A34] dark:bg-[#12151B] dark:text-slate-300">
@@ -33,7 +52,30 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   return (
     <>
-      {variant === 'card' ? (
+      {variant === 'row' ? (
+        <button
+          type="button"
+          onClick={handleAction}
+          className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-[#1D222C]"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-indigo-600 dark:bg-[#1F2533] dark:text-sky-400">
+              <Smartphone className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                Telefona Uygulama Olarak Kur
+              </p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                Ana ekrandan tam ekran açılır
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 text-xs font-semibold text-indigo-600 dark:text-sky-400">
+            {isInstallable ? 'Yükle' : 'Rehber'}
+          </span>
+        </button>
+      ) : variant === 'card' ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#252A34] dark:bg-[#15181E]">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFF6C2] text-amber-800 dark:bg-[#2B2614] dark:text-[#FACC15]">

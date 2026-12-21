@@ -4,6 +4,7 @@ import {
   History,
   LayoutGrid,
   Moon,
+  Settings,
   Sparkles,
   Sun,
   User as UserIcon,
@@ -1754,7 +1755,7 @@ function StudioApp() {
               mobileTab === 'account' ? 'font-semibold text-indigo-600 dark:text-sky-400' : ''
             }`}
           >
-            Hesap
+            Ayarlar
           </button>
         </nav>
 
@@ -2033,7 +2034,7 @@ function StudioApp() {
             {id: 'prompts' as const, label: 'Uygulamalarım', Icon: LayoutGrid},
             {id: 'history' as const, label: 'Geçmiş', Icon: History},
             {id: 'editor' as const, label: 'Gemini', Icon: Sparkles},
-            {id: 'account' as const, label: 'Hesap', Icon: UserIcon},
+            {id: 'account' as const, label: 'Ayarlar', Icon: Settings},
           ].map(({id, label, Icon}) => {
             const active = mobileTab === id;
             return (

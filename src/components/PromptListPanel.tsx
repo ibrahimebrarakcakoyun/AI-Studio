@@ -18,6 +18,7 @@ import {NoteColorId, resolveFileColor} from '../lib/noteColors';
 import {formatRelativeDate} from '../lib/templateUtils';
 import {AI_STUDIO_APPS_URL, StudioProjectRecord} from '../lib/projectsStore';
 import {UnifiedProjectView} from './ProjectDetailModal';
+import {AuthErrorNotice} from './AuthErrorNotice';
 
 interface PromptListPanelProps {
   isSignedIn: boolean;
@@ -32,6 +33,8 @@ interface PromptListPanelProps {
   colorMap: Record<string, NoteColorId>;
   isLoading: boolean;
   error: string | null;
+  authError: string | null;
+  authErrorCode: string | null;
   onSearchChange: (q: string) => void;
   onToggleViewMode: () => void;
   onToggleStarredOnly: () => void;
@@ -41,6 +44,8 @@ interface PromptListPanelProps {
   onToggleFileStar: (file: DriveFileItem) => void;
   onRefresh: () => void;
   onConnectGoogle: () => void;
+  onCopyDomain: (domain: string) => void;
+  onClearAuthError: () => void;
   onCreateNewProject: () => void;
   onOpenInAppUrl: (url: string, title: string) => void;
 }
@@ -64,6 +69,8 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
   colorMap,
   isLoading,
   error,
+  authError,
+  authErrorCode,
   onSearchChange,
   onToggleViewMode,
   onToggleStarredOnly,
@@ -73,6 +80,8 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
   onToggleFileStar,
   onRefresh,
   onConnectGoogle,
+  onCopyDomain,
+  onClearAuthError,
   onCreateNewProject,
   onOpenInAppUrl,
 }) => {
@@ -218,6 +227,15 @@ export const PromptListPanel: React.FC<PromptListPanelProps> = ({
               </svg>
               <span>{isSigningIn ? 'Bağlanıyor…' : 'Google ile Giriş Yap'}</span>
             </button>
+            {authError && (
+              <AuthErrorNotice
+                authError={authError}
+                authErrorCode={authErrorCode}
+                onCopyDomain={onCopyDomain}
+                onClearAuthError={onClearAuthError}
+                onOpenInAppUrl={onOpenInAppUrl}
+              />
+            )}
           </div>
         ) : (
           <>

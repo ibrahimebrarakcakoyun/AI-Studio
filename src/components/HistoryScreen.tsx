@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {DriveFileItem} from '../types/studio';
 import {formatByteSize, formatRelativeDate} from '../lib/templateUtils';
+import {AuthErrorNotice} from './AuthErrorNotice';
 
 interface HistoryScreenProps {
   files: DriveFileItem[];
@@ -26,11 +27,16 @@ interface HistoryScreenProps {
   searchQuery: string;
   isLoading: boolean;
   error: string | null;
+  authError: string | null;
+  authErrorCode: string | null;
   onSearchChange: (q: string) => void;
   onToggleStarredOnly: () => void;
   onToggleAllDriveMode: () => void;
   onRefresh: () => void;
   onConnectGoogle: () => void;
+  onCopyDomain: (domain: string) => void;
+  onClearAuthError: () => void;
+  onOpenInAppUrl: (url: string, title: string) => void;
   onCreateFolder: () => void;
   onSelectChat: (file: DriveFileItem) => void;
   onToggleFileStar: (file: DriveFileItem) => void;
@@ -54,11 +60,16 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   searchQuery,
   isLoading,
   error,
+  authError,
+  authErrorCode,
   onSearchChange,
   onToggleStarredOnly,
   onToggleAllDriveMode,
   onRefresh,
   onConnectGoogle,
+  onCopyDomain,
+  onClearAuthError,
+  onOpenInAppUrl,
   onCreateFolder,
   onSelectChat,
   onToggleFileStar,
@@ -191,27 +202,38 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
 
         {/* Google Drive connect prompt when not signed in or missing Drive token */}
         {!hasDriveToken && (
-          <div className="mt-4 flex flex-col items-start justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/80 p-4 sm:flex-row sm:items-center dark:border-indigo-500/25 dark:bg-indigo-950/35">
-            <div className="flex items-start gap-2.5">
-              <HardDrive className="mt-0.5 h-5 w-5 shrink-0 text-indigo-600 dark:text-sky-400" />
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  {isSignedIn
-                    ? 'Drive geçmişini eşitlemek için bağlayın'
-                    : 'Google hesabınızı bağlayın'}
-                </p>
-                <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  Google AI Studio sohbet ve prompt geçmişiniz doğrudan burada listelenir.
-                </p>
+          <div className="mt-4 rounded-2xl border border-indigo-200 bg-indigo-50/80 p-4 dark:border-indigo-500/25 dark:bg-indigo-950/35">
+            <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-2.5">
+                <HardDrive className="mt-0.5 h-5 w-5 shrink-0 text-indigo-600 dark:text-sky-400" />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    {isSignedIn
+                      ? 'Drive geçmişini eşitlemek için bağlayın'
+                      : 'Google hesabınızı bağlayın'}
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                    Google AI Studio sohbet ve prompt geçmişiniz doğrudan burada listelenir.
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={onConnectGoogle}
+                className="min-h-[40px] shrink-0 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+              >
+                {isSignedIn ? 'Drive’ı Bağla' : 'Google ile Giriş Yap'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onConnectGoogle}
-              className="min-h-[40px] shrink-0 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-            >
-              {isSignedIn ? 'Drive’ı Bağla' : 'Google ile Giriş Yap'}
-            </button>
+            {authError && (
+              <AuthErrorNotice
+                authError={authError}
+                authErrorCode={authErrorCode}
+                onCopyDomain={onCopyDomain}
+                onClearAuthError={onClearAuthError}
+                onOpenInAppUrl={onOpenInAppUrl}
+              />
+            )}
           </div>
         )}
 

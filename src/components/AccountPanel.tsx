@@ -11,13 +11,10 @@ import {
 } from 'lucide-react';
 import {DriveFileItem, ThemeMode} from '../types/studio';
 import {UpdateCheckResult} from '../lib/appUpdater';
-import {
-  FIREBASE_AUTH_SETTINGS_URL,
-  getCurrentAuthDomain,
-} from '../lib/firebase';
 import {PWAInstallButton} from './PWAInstallButton';
 import {UpdateCard} from './UpdateCard';
 import {WebPwaUpdateCard} from './WebPwaUpdateCard';
+import {AuthErrorNotice} from './AuthErrorNotice';
 
 interface AccountPanelProps {
   user: User | null;
@@ -82,7 +79,6 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
   onOpenInAppUrl,
   onNotify,
 }) => {
-  const currentDomain = getCurrentAuthDomain();
   const syncLabel = !isOnline
     ? pendingSyncCount > 0
       ? `Çevrimdışı · ${pendingSyncCount} değişiklik bekliyor`
@@ -222,40 +218,13 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({
               </button>
 
               {authError && (
-                <div className="mt-3 rounded-xl border border-amber-300/70 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/45 dark:text-amber-100">
-                  <p>{authError}</p>
-                  {authErrorCode === 'auth/unauthorized-domain' && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onCopyDomain(currentDomain)}
-                        className="min-h-[36px] rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700"
-                      >
-                        “{currentDomain}” Kopyala
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenInAppUrl(
-                            FIREBASE_AUTH_SETTINGS_URL,
-                            'Firebase Auth Ayarları',
-                          )
-                        }
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-400/60 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/30 dark:bg-black/30 dark:text-amber-100"
-                      >
-                        <span>Firebase Auth Ayarları</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onClearAuthError}
-                    className="mt-2 text-[11px] font-medium underline opacity-80 hover:opacity-100"
-                  >
-                    Gizle
-                  </button>
-                </div>
+                <AuthErrorNotice
+                  authError={authError}
+                  authErrorCode={authErrorCode}
+                  onCopyDomain={onCopyDomain}
+                  onClearAuthError={onClearAuthError}
+                  onOpenInAppUrl={onOpenInAppUrl}
+                />
               )}
             </>
           )}

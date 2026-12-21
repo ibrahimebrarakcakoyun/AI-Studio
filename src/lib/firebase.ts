@@ -161,6 +161,9 @@ export function getRuntimePlatformLabel(): 'android' | 'ios' | 'web' {
 export const FIREBASE_AUTH_SETTINGS_URL =
   'https://console.firebase.google.com/project/eco-proposal-s3x0l/authentication/settings';
 
+export const SHARED_WEB_APP_URL =
+  'https://ais-pre-iws5d4x37f26hgaqrb7rhz-785858124286.europe-west2.run.app';
+
 export function getCurrentAuthDomain(): string {
   if (typeof window === 'undefined') return 'localhost';
   return window.location.hostname || 'localhost';

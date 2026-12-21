@@ -702,7 +702,11 @@ function StudioApp() {
       const code = getAuthErrorCode(err);
       setAuthError(msg);
       setAuthErrorCode(code || null);
-      showToast(code === 'auth/unauthorized-domain' ? 'Alan adı yetkili değil. Hesap sekmesinde detayları açın.' : msg);
+      showToast(
+        code === 'auth/unauthorized-domain'
+          ? '“localhost” Firebase Auth yetkili alan adlarına eklenmeli — çözüm adımları aşağıda.'
+          : msg,
+      );
     } finally {
       setIsSigningIn(false);
     }
@@ -1512,12 +1516,12 @@ function StudioApp() {
         <div className="flex h-12 items-center justify-between gap-4 px-4">
           <div className="flex shrink-0 items-center gap-2">
             <img
-              src="/pwa-192x192.png"
+              src="/pwa-192x192.png?v=2"
               alt=""
               width={26}
               height={26}
               referrerPolicy="no-referrer"
-              className="h-[26px] w-[26px] rounded-lg object-cover ring-1 ring-slate-200/80 dark:ring-white/10"
+              className="h-[26px] w-[26px] rounded-lg object-cover ring-1 ring-sky-400/25"
             />
             <span className="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0">
               Studio Cep
@@ -1668,6 +1672,8 @@ function StudioApp() {
               colorMap={colorMap}
               isLoading={isLoadingFiles}
               error={filesError}
+              authError={authError}
+              authErrorCode={authErrorCode}
               onSearchChange={setSearchQuery}
               onToggleViewMode={() =>
                 setViewMode((m) => {
@@ -1688,6 +1694,11 @@ function StudioApp() {
                 if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
               }}
               onConnectGoogle={handleSignIn}
+              onCopyDomain={(domain) => handleCopyText(domain)}
+              onClearAuthError={() => {
+                setAuthError(null);
+                setAuthErrorCode(null);
+              }}
               onCreateNewProject={() => {
                 setEditingProject(null);
                 setProjectInitialValues(null);
@@ -1709,6 +1720,8 @@ function StudioApp() {
               searchQuery={searchQuery}
               isLoading={isLoadingFiles}
               error={filesError}
+              authError={authError}
+              authErrorCode={authErrorCode}
               onSearchChange={setSearchQuery}
               onToggleStarredOnly={() => setStarredOnly((v) => !v)}
               onToggleAllDriveMode={() => setAllDriveMode((v) => !v)}
@@ -1717,6 +1730,12 @@ function StudioApp() {
                 if (user && isOnline) void syncWithCloud(user.uid, {silent: false});
               }}
               onConnectGoogle={handleSignIn}
+              onCopyDomain={(domain) => handleCopyText(domain)}
+              onClearAuthError={() => {
+                setAuthError(null);
+                setAuthErrorCode(null);
+              }}
+              onOpenInAppUrl={handleOpenInAppUrl}
               onCreateFolder={handleCreateFolder}
               onSelectChat={(file) => void openPromptFile(file, 'history')}
               onToggleFileStar={requestToggleStar}

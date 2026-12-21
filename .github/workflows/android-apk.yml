@@ -269,7 +269,7 @@ jobs:
               update_density xxxhdpi 192 432
 
               if [ -f android/app/src/main/res/values/ic_launcher_background.xml ]; then
-                sed -i 's|<color name="ic_launcher_background">.*</color>|<color name="ic_launcher_background">#0D1117</color>|g' android/app/src/main/res/values/ic_launcher_background.xml
+                sed -i 's|<color name="ic_launcher_background">.*</color>|<color name="ic_launcher_background">#071224</color>|g' android/app/src/main/res/values/ic_launcher_background.xml
               fi
               echo "Android uygulama simgeleri başarıyla uygulandı."
             else
@@ -384,6 +384,10 @@ jobs:
 
                   WebView webView = getBridge() != null ? getBridge().getWebView() : null;
                   if (webView != null) {
+                      CookieManager.getInstance().setAcceptCookie(true);
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                          CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+                      }
                       webView.addJavascriptInterface(new SystemUIBridge(), "StudioCepSystemUI");
                   }
               }
@@ -448,7 +452,9 @@ jobs:
                           || host.equals("docs.google.com")
                           || host.equals("console.firebase.google.com")
                           || host.equals("console.cloud.google.com")
-                          || host.equals("mail.google.com");
+                          || host.equals("mail.google.com")
+                          || host.endsWith(".europe-west2.run.app")
+                          || host.endsWith(".firebaseapp.com");
                   } catch (Exception e) {
                       return false;
                   }
